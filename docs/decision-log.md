@@ -461,7 +461,7 @@ not met.
 
 ## D10-01: The database's keys follow the data
 
-- Settled: 2026-11-17, when the schema was first committed (6646d4f, on #10's branch), before #20's loading began. It reached `user/totally_glowing` with #146 (e9d0237) on 25 November. Owner: Glowing6635. Affected PBIs: #10, #19, #20, #21, #25, #33.
+- Settled: 2026-11-17, when the schema was first written on #10's branch before #20's loading began. It reached `user/totally_glowing` with #146 (`e9d0237`) on 25 November. Owner: Glowing6635. Affected PBIs: #10, #19, #20, #21, #25, #33.
 - Decision: four tables, `batches`, `customers`, `orders` and `labels`, each with a `batch_id`. Orders and labels are keyed by `country_code` and `order_id`, and customers by `customer_id` and `batch_id`. Money is `DECIMAL(30, 12)`, and each value cleaning can change keeps its original text in a `raw_` column. Each engineer reads through their own read-only login.
 - Reason and source: the [data dictionary](data-dictionary.md), "Keys" and "Cleaned and original values", from the kickoff data analysis's (#3) linkage findings.
 - Later changes: #33 added the `review_queue` table on 26 November (056d6e5) and changed no existing table.
