@@ -1,6 +1,26 @@
 # Runbook
 
-How to create the team's cloud services in the AWS sandbox account and set them up. Every service uses only the sandbox's own `LabRole` and `LabInstanceProfile`. Nothing creates an IAM user, role or policy.
+How to create the team's cloud services in the AWS sandbox account, bring them back after the sandbox stops, and the checks to repeat before the demo. The MLflow server's set-up steps are in `mlflow-server/DEPLOY.md`.
+
+Every service uses only the sandbox's own `LabRole` and `LabInstanceProfile`. Nothing creates an IAM user, role or policy. Every command is for Bash: on Windows, run them in Git Bash, not PowerShell.
+
+## Who runs the services
+
+| Item | Record |
+| --- | --- |
+| Sandbox account hosting RDS, MLflow and S3 | Richard Go's AWS Academy sandbox, region `us-east-1` |
+| Who can start it | Richard Go only |
+| Demo machine | Richard Go's second computer, which he has tested with the services |
+| Demo-site network | `SPStudent` |
+| Backup hotspot | Richard Go's phone hotspot, `Samsung Galaxy Note20 Ultra` |
+
+Only Richard can start the sandbox, so he is a single point of failure on demo day. The backup plan covers that. If Richard can't start his sandbox, because he is absent or can't sign in, AWS Academy is down, or the lab's budget or session time is used up, Tung Shi An signs in to his own AWS Academy sandbox and rebuilds the services there:
+
+1. Create RDS by the "RDS database" steps below, which take about 10 minutes.
+2. Load the three base files with `uv run load-batch`, which takes about 11 minutes.
+3. Deploy MLflow with his deploy script from #26. That script is in his draft pull request #158, which isn't merged yet.
+
+Logged runs and registered models don't carry over to his sandbox unless they're exported from Richard's first.
 
 ## RDS database
 
@@ -72,6 +92,10 @@ It then prints the rows added, already stored and rejected per table. Loading th
 
 `docs/data-dictionary.md` explains every table and column. The schema is frozen before data loading (issue #20) starts: after that, any change to `schema.sql` needs the team's agreement first.
 
+## Final test-window scoring
+
+The final champion and the rule are scored once, by the team, with `uv run final-test`. Before it, commit `config/final_test.toml` and `final_evaluation_enabled = true`; afterwards, commit `final_evaluation_enabled = false`. Run it only with `.env` pointing at the team's MLflow server, since a run anywhere else would not count as the one scoring. The steps are in `docs/final-test.md` under "Run it".
+
 ## Running a batch
 
 `uv run run-batch` loads a batch from three URLs, retrains and reports, as the README's "Batch command" says.
@@ -80,8 +104,8 @@ The command first prints the target database host, database name and MLflow expe
 
 1. Fetch and validate: downloads and checks the three files, then prints the batch ID and the rows in each file, which is the batch size for timing.
 2. Clean and load: cleans the batch and loads it as `uv run load-batch` does ("Loading a batch" above).
-3. Read training data: reads the labelled training and validation windows from the database.
-4. Train and log: trains the baseline model on them and logs the run to MLflow. Per-batch retraining of every candidate (#25) replaces this once it reaches `dev`.
+3. Read training data: reads the labelled training snapshot (`read_training_snapshot`) and validation window from the database.
+4. Train and log: retrains each team candidate in `retrain.team_evaluation_inputs` against `fraud-candidate@champion` (#25) and logs them to MLflow.
 5. Report: prints each table's rows before and after, the number of MLflow runs logged with this `etl_run_id`, and a link that lists them on the MLflow server.
 
 It ends with the total time against the 180-second limit. That total starts after the settings are read, so it leaves out start-up. A failed stage prints `failed after` with its time against its budget, the total follows, and the command exits with status 1. A failure before the load ends leaves the database as it was. Running the command again for a loaded batch adds no rows and logs new runs.
@@ -109,3 +133,127 @@ The command prints the champion's version, then:
 3. Precision at K: the share of fraud among queued orders with a valid label. The labels are joined only after the queue is stored. Queued orders without a valid label are counted but left out of the share.
 
 It logs one MLflow run, `review-queue-<batch>-v<version>`, holding the queue as a CSV (date, country, order ID, the customer ID from the labels file, and score), the counts and precision at K. If the batch is not loaded, or the holdout setting withholds all its orders, it stops with status 1 and writes nothing. If two runs for one batch and model version overlap, the second may stop with status 1 on a duplicate key, and the first one's queue stands either way. If MLflow fails after the queue is stored, run the command again: it writes nothing and finishes the logging. Precision from a rehearsal only shows the command works; never quote it as a result.
+
+### Who can reach port 3306
+
+The instance has a public address, because the engineers connect from home and campus networks. Its security group lets in only:
+
+- one rule per engineer's current public address, each a single address (`/32`), added with step 4;
+- the MLflow server's Beanstalk instances, by naming their security group as the source, so the rule still holds when Beanstalk replaces an instance.
+
+We chose this over opening port 3306 to every address, which would leave the database's login exposed to the whole internet with only a password in the way. A VPN or a jump host would hide the database completely, but the sandbox gives no way to keep one running between sessions.
+
+When an engineer's address changes, add a rule for the new one and delete the old one with `aws ec2 revoke-security-group-ingress`, using the same options as step 4. `aws ec2 describe-security-groups --group-ids <security group>` lists the rules.
+
+The database also refuses unencrypted connections, because `require_secure_transport` is on in the `fraud-mysql84` parameter group. The shared connection code encrypts and checks the RDS certificate, so nothing else needs setting up.
+
+## Between sessions
+
+Ending the sandbox session doesn't stop RDS. On 17 Nov it kept running and logged no events, while Beanstalk's instance was terminated and replaced. So RDS keeps spending the sandbox budget until someone stops it. When the next session is a day or more away, stop it with `aws rds stop-db-instance --db-instance-identifier fraud-db`. A stopped RDS starts again by itself after 7 days, so stop it again then. At the start of the next session, start it before anything else, as the restart drill's step 2 shows, since it takes several minutes. The MLflow server waits up to 15 minutes for it.
+
+Before each deadline, back up the `fraud`, `mlflow` and `mlflow_auth` databases with `mysqldump`, and the artifact bucket with `aws s3 sync s3://<bucket> <folder>`. Pressing Reset in the sandbox deletes everything in it.
+
+## Before the sandbox stops
+
+Each machine that will run the drill, which is each engineer's laptop and the demo machine, runs `uv run redeploy-check record` once, because the drill reads the `output/redeploy_check.json` it saves there. Each time, it logs a run and registers a new version of the `redeploy-check` model, so a second engineer's run changes nothing the first relies on. Reset deletes the recorded run and model, so after a Reset, run it again before the next drill.
+
+## Restart drill
+
+1. Start the sandbox.
+2. Check whether RDS was stopped:
+
+   ```
+   aws rds describe-db-instances --db-instance-identifier fraud-db --query "DBInstances[0].DBInstanceStatus" --output text
+   ```
+
+   If it prints `stopped`, start it and time how long it takes to become available, since the drill's times start after it:
+
+   ```
+   aws rds start-db-instance --db-instance-identifier fraud-db
+   time aws rds wait db-instance-available --db-instance-identifier fraud-db
+   ```
+
+   The MLflow server gives up if RDS isn't ready within about 15 minutes of its start, and may then stay down. After a sandbox expiry, Elastic Beanstalk's init script can also back off up to 34 minutes (`sleep 2048`) if the replacement EC2 instance booted before the sandbox was renewed. If the MLflow URL still fails once RDS is `available`, restart the server, or reboot its EC2 instance if `describe-environment-health` shows `NoData` (on 28 Nov, rebooting the replacement `<mlflow-instance-id>` brought `/health` back to 200 OK in 1:35):
+
+   ```
+   aws elasticbeanstalk restart-app-server --environment-name mlflow
+   # If EB health stays Warning/NoData after sandbox expiry, reboot the running mlflow EC2 instance instead:
+   aws ec2 reboot-instances --instance-ids <mlflow-instance-id>
+   ```
+3. Straight away, run `uv run restart-drill`. It waits until RDS answers, then MLflow, then checks that the recorded model loads and reproduces its predictions, and logs a run named `restart-drill` with the times, tagged `purpose=restart-drill` so queries for model runs can skip it. It prints the time from its own start to each step, and gives up after 30 minutes.
+4. Add a row to "Drill results" below, with the RDS start-up wait from step 2 as its own stage, not added to the other times.
+
+### Drill results
+
+Times are minutes and seconds from the start of `uv run restart-drill`, so 1:04 is one minute and four seconds. The RDS start-up wait is the time `time aws rds wait db-instance-available` printed in step 2, before the drill started. These results are also recorded alongside #29 rehearsals in [the failure log](failure-log.md).
+
+| Date | RDS stopped for | RDS start-up wait | RDS answers | MLflow answers | Model check passes | Total | MLflow run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 17 Nov 2026 | Not stopped | None | 0:06 | 0:47 | 0:58 | 1:04 | `39e1099e1d374b048c8a1d8ee4bafec9` |
+| 26 Nov 2026 | 2:06 (16:34 to 18:40 SGT) | 6:13 | Failed (port 3306 blocked for changed laptop IP) | 200 OK before drill | — | Timed out at 29:58 | None |
+| 28 Nov 2026 | Auto-started on sandbox renewal | None (already `available`; EB reboot 1:35) | 0:06 | 0:07 | 0:28 | 0:34 | `0309c936027a46b9af6af8a9fc40f027` |
+
+On 17 Nov, ending the session terminated the MLflow server's Beanstalk instance, and Beanstalk launched a new one about a minute before the drill. That minute isn't in the times. The drill ran from Richard Go's laptop, and the network wasn't recorded. On 26 Nov, `fraud-db` had been stopped for 2:06 and took 6:13 to become `available`; the drill then timed out because the laptop's public IP had changed (fixed by adding that `/32` rule to the RDS security group). On 28 Nov, after sandbox expiry and renewal, rebooting the replacement MLflow EC2 instance recovered `/health` in 1:35, and `uv run restart-drill` from Richard Go's laptop (network not recorded) finished in 0:34.
+
+Demo-day start time: **at least 30 minutes before the demo** (slowest measured cold start: `6:13` RDS start-up wait + `1:35` MLflow EC2 reboot if stuck in post-expiry backoff + `1:04` slowest drill total = `8:52`, plus a **21-minute safety margin** for updating the demo network's port 3306 rule and re-running the pre-demo checklist; start 60 minutes early when possible, as "Demo day" below recommends).
+
+## Demo day
+
+- The day before, end and start the sandbox, run the drill, and change nothing afterwards. Note the image tag in `mlflow-server/Dockerrun.aws.json`, so the version that worked can be deployed again. Keep RDS running from then until the demo is over.
+- Before any drill or live query on the demo-site network or the backup hotspot, let that network reach port 3306. Without the rule, the drill waits 30 minutes and then fails. Find the address with `curl -s https://checkip.amazonaws.com` and add it with the `aws ec2 authorize-security-group-ingress` command from step 4 of "RDS database". The hotspot's address changes between sessions and can change during one, so add its rule each time, and if the drill hangs at the RDS step, check the address again and add its rule. Remove each rule afterwards with `aws ec2 revoke-security-group-ingress`, as "Who can reach port 3306" says.
+- Start the sandbox at least an hour early, and run `uv run restart-drill` from the demo machine and from Richard Go's laptop, the spare.
+- Just before presenting, click Start Lab again, which resets the session timer, so the session can't end during the demo.
+- Have a fallback ready: a recording of the MLflow web UI, and a copy of the champion model on the demo laptop.
+
+## Reaching RDS from each laptop
+
+Each laptop runs `uv run restart-drill` once on the demo-site network and once on the backup hotspot, after adding that network's port 3306 rule (see "Demo day").
+
+| Laptop | Demo-site network | Backup hotspot |
+| --- | --- | --- |
+| Richard Go's laptop | Reached RDS and MLflow, tested before 25 Nov 2026 | Reached RDS and MLflow, tested before 25 Nov 2026 |
+| Richard Go's second computer, the demo machine | Not tested | Not tested |
+| Tung Shi An's laptop | Not recorded | Not recorded |
+
+## Sandbox budget
+
+At every sprint review, open the sandbox's start page, note the budget used and remaining, and add a row here. If the remaining budget would not last until the release, stop the services between work sessions.
+
+| Sprint review | Used | Remaining |
+| --- | --- | --- |
+| Sprint 2, 24 Nov 2026 | $15 of $50 | About $35 |
+
+## Champion alias move and rollback
+
+To move the `champion` alias to another registered version, or to roll it back, use `champion.move_champion(client, "fraud-candidate", "<version>", "reason")`. Every move records `previous_champion_version` and the reason on the new champion and gives the old champion the `challenger` alias. To roll back, read the `previous_champion_version` tag on the current champion and pass that version to the same call. Run one registry operation at a time, then read both aliases and the tag to confirm. The full steps, including a failed write, are in `docs/champion.md` under "Move the alias and roll back".
+
+For an isolated local rehearsal, follow the
+[approved-pair import and alias readback steps](champion.md#rehearse-the-approved-pair-in-a-local-registry).
+They require verified originals of both approved artifacts. To exercise the
+separate packaged-pipeline reload on frozen data, use the
+[local reload command](feature-pipeline.md#verify-a-real-local-fit-and-reload).
+
+## Pre-demo checklist
+
+Run this once during a rehearsal, and again 30 minutes before the stakeholder demo. Each step says what a pass looks like. Stop at the first step that fails and fix it before going on. The commands are for PowerShell, from the repository root. Record each timed rehearsal and its stage times in [the failure log](failure-log.md).
+
+1. **The sandbox is started.** Start it on the sandbox's start page, paste its fresh credentials into `~/.aws/credentials`, then run `aws sts get-caller-identity`. It passes when it prints the sandbox's account.
+2. **RDS is running.** `aws rds describe-db-instances --db-instance-identifier fraud-db --region us-east-1 --query 'DBInstances[0].DBInstanceStatus' --output text` prints `available`. If it prints `stopped`, run `aws rds start-db-instance --db-instance-identifier fraud-db --region us-east-1`. If it prints `stopping`, run the start command once it prints `stopped`. After starting, or if it prints `starting`, run `aws rds wait db-instance-available --db-instance-identifier fraud-db --region us-east-1`.
+3. **Elastic Beanstalk is healthy.** `aws elasticbeanstalk describe-environments --application-name mlflow-server --environment-names mlflow --region us-east-1 --query 'Environments[0].[Status,Health]' --output text` prints `Ready` and `Green`.
+4. **Each laptop reaches RDS.** On every engineer's laptop, `uv run rds-schema check` prints `Connected to`, then the database's tables. A time-out means that laptop's address is missing from the security group. To add it, find the address with `curl.exe -s https://checkip.amazonaws.com` and the security group with `aws rds describe-db-instances --db-instance-identifier fraud-db --region us-east-1 --query 'DBInstances[0].VpcSecurityGroups[0].VpcSecurityGroupId' --output text`, then run `aws ec2 authorize-security-group-ingress --group-id <security group> --protocol tcp --port 3306 --cidr <address>/32 --region us-east-1`.
+5. **Each laptop points at the expected database and experiment, and its MLflow login works.** On every engineer's laptop, this prints the database host, name and user, the MLflow server and experiment, and the experiment's ID. It prints no password, logs nothing, and gives up within a minute if the server does not answer:
+
+   ```powershell
+   uv run python -c "import os, mlflow; os.environ.setdefault('MLFLOW_HTTP_REQUEST_MAX_RETRIES', '2'); os.environ.setdefault('MLFLOW_HTTP_REQUEST_TIMEOUT', '10'); from mlops_fraud_prediction_ca1.config import load_settings; s = load_settings(); print(s.db_host, s.db_name, s.db_user, s.mlflow_tracking_uri, s.mlflow_experiment_name); mlflow.set_tracking_uri(s.mlflow_tracking_uri); print(mlflow.get_experiment_by_name(s.mlflow_experiment_name).experiment_id)"
+   ```
+
+   In a rehearsal, the database is `rehearsal` and the experiment's name starts with `rehearsal`, as #24's reset command requires in pull request #160. At the demo, they are `fraud` and `fraud-prediction`. The host is `fraud-db`'s endpoint on both. The laptop that runs `uv run run-batch` uses a `<name>_writer` user, since a `<name>_reader` user can't load rows. An error with `error code 401` or `You are not authenticated` means a wrong MLflow login, and `'NoneType' object has no attribute 'experiment_id'` means the experiment doesn't exist.
+6. **No secret reaches rehearsal logs or MLflow records.** During one rehearsal, tee `uv run run-batch` output into `output/rehearsal-pipeline.log` and save exported Prefect flow-run logs to `output/rehearsal-prefect.log`, then check both files and all MLflow runs in the rehearsal experiment without printing secret values:
+
+   ```powershell
+   uv run python -c "import os, pathlib, mlflow; os.environ.setdefault('MLFLOW_HTTP_REQUEST_MAX_RETRIES', '2'); os.environ.setdefault('MLFLOW_HTTP_REQUEST_TIMEOUT', '10'); from mlops_fraud_prediction_ca1.config import load_settings; s = load_settings(); secrets = [x for x in (s.db_password, s.mlflow_tracking_password) if x]; logs = [pathlib.Path(p) for p in ('output/rehearsal-pipeline.log', 'output/rehearsal-prefect.log')]; missing = [str(p) for p in logs if not p.exists()]; assert not missing, f'missing logs: {missing}'; mlflow.set_tracking_uri(s.mlflow_tracking_uri); exp = mlflow.get_experiment_by_name(s.mlflow_experiment_name); assert exp is not None; runs = mlflow.search_runs(experiment_ids=[exp.experiment_id]); log_hits = sum(sum(x in p.read_text(errors='ignore') for x in secrets) for p in logs); mlf_hits = sum(any(x in str(v) for x in secrets) for v in runs.to_numpy().ravel()); print('password_hits:', log_hits, mlf_hits)"
+   ```
+
+   It passes only when it prints `password_hits: 0 0`. Delete the captured log files after recording the pass, and never commit files under `output/`.
+
+Never open, download or test the first real batch's URLs before the demo, in this checklist or anywhere else. The first thing to read them is `uv run run-batch` at the demo.
