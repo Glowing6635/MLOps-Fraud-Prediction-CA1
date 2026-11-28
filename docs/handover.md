@@ -9,16 +9,16 @@ A row whose proof says "pending" isn't done yet, and names the issue that finish
 | # | Item | Answer | Proof |
 | --- | --- | --- | --- |
 | 1 | How to install the code and run the checks | `uv sync`, then `uv run pytest` | [README](../README.md), "Setup" and "Checks" |
-| 2 | How to run one batch end to end within 3 minutes | `uv run run-batch` with the batch's three file URLs | [README](../README.md), "Batch command"; [runbook](runbook.md), "Running a batch"; timed runs pending (#27, #29) |
+| 2 | How to run one batch end to end within 3 minutes | `uv run run-batch` with the batch's three file URLs | [README](../README.md), "Batch command"; [runbook](runbook.md), "Running a batch"; [decision log](decision-log.md), D27-01; timed rehearsal runs on RDS pending (#27, #29) |
 | 3 | How the database is built, and what each table and column holds | Tables from `uv run rds-schema tables`; one read-only login per engineer from `uv run rds-schema reader <name>` | [runbook](runbook.md), "RDS database"; [data dictionary](data-dictionary.md); `src/mlops_fraud_prediction_ca1/schema.sql` |
 | 4 | Where MLflow keeps its runs and files, and why | Runs in RDS, files in S3, behind one Elastic Beanstalk server | [MLflow server design](mlflow-design.md); [decision log](decision-log.md), D8-01; research transcript (#8): https://claude.ai/share/02998146-af10-472d-a21f-05e215dc7623 |
 | 5 | How to deploy the MLflow server, and which bundle is live | `eb deploy` from `mlflow-server/` | [deploy steps](../mlflow-server/DEPLOY.md); the live bundle in the release archive (see "Release archive") |
-| 6 | Which models were trained, and which one is the champion | Pending | Champion and model card pending (#15, #35); model versions pending (#22) |
-| 7 | How the model retrains on each new batch | Pending | Per-batch retraining pending (#25) |
-| 8 | How the champion scored on the held-back test window | Pending | Final test pending (#23) |
+| 6 | Which models were trained, and which one is the champion | Boosted trees, Extra Trees, Random Forest, and baseline logistic compared; v2 boosted trees with country and 14-day recency is `fraud-candidate@champion` (`v5`), with v2 country-only (`v6`) as `challenger` | [model review](model-review.md); [champion selection](champion.md); [decision log](decision-log.md), D15-01 to D15-05, D22-01, D22-03; [champion pick evidence](evidence/15-champion-pick-k250.md); model card pending (#35) |
+| 7 | How the model retrains on each new batch | `uv run run-batch` loads the batch and runs evaluation-mode retraining across `retrain.team_evaluation_inputs` against `fraud-candidate@champion` | [per-batch retraining](retraining.md); [runbook](runbook.md), "Running a batch"; [decision log](decision-log.md), D25-01; live timed rehearsal pending (#27, #29) |
+| 8 | How the champion scored on the held-back test window | `uv run final-test` harness, recency refit option, and `--export-scores` ready with `v5` in `config/final_test.toml` and `final_evaluation_enabled = false` | [final test](final-test.md); [decision log](decision-log.md), D23-01; `config/final_test.toml`; `config/time_split.toml`; one-shot run and business impact pending (#23, #34) |
 | 9 | Which orders analysts review first each day | `uv run review-queue` | [runbook](runbook.md), "Daily review queue" |
-| 10 | How the services come back after the sandbox stops, and when to start on demo day | Pending | Restart drill and demo-day steps pending (#11) |
-| 11 | How the whole system did in rehearsal, and what failed | Pending | Rehearsals pending (#29); failure log pending (#31) |
+| 10 | How the services come back after the sandbox stops, and when to start on demo day | Start at least 30 minutes before the demo (slowest measured 6:13 RDS wait + 1:35 EB reboot + 1:04 drill + 21-minute margin), or 60 minutes early when possible | [runbook](runbook.md), "Restart drill" and "Demo day"; [failure log](failure-log.md), "Restart drills and rehearsals"; SpiralSky laptop and hotspot check pending (#110) |
+| 11 | How the whole system did in rehearsal, and what failed | Failure log and pre-demo checklist ready, including password-leak scan command | [failure log](failure-log.md); [runbook](runbook.md), "Pre-demo checklist"; timed rehearsals and rehearsal log scan pending (#29) |
 | 12 | Why the system works the way it does | One dated entry per decision, with its owner and reason | [decision log](decision-log.md) |
 | 13 | How a reviewer reaches RDS, MLflow and GitHub | In the delivered copy only | "Access for reviewers" below |
 | 14 | What each engineer delivered alone | One private repository per engineer | "Individual packs" below |
@@ -70,7 +70,7 @@ Each engineer owns their own pack, kept in their private repository, apart from 
 
 | Engineer | Holds | Reviewer can open the private repository |
 | --- | --- | --- |
-| Glowing6635 | Fraud-pattern analyses (#21), the local analysis flow (#28), Prefect on AWS (#32) and the cloud analysis flow (#36) | Pending: Glowing6635 gives reviewers read access |
+| Glowing6635 | Fraud-pattern analyses (#21), local analysis flow (#28), Prefect on AWS (#32), and cloud analysis flow (#36), complete on `main` of `Glowing6635/individual-fraud-analyses` | Pending: Glowing6635 gives reviewers read access |
 | SpiralSky | SpiralSky's own work on the same four issues | Pending |
 
 ## Team check
