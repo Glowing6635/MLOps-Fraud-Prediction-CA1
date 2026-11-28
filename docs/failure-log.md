@@ -25,7 +25,7 @@ Each stage's time, from the start of the drill:
 
 So on 17 Nov RDS took 0:06, the MLflow server 0:41 more, and the model check 0:11 more, and the drill ended 0:06 after the model check. These times don't include the minute Beanstalk took to replace its instance before the drill started, or an RDS start-up wait, since RDS was not stopped. On 26 Nov, `fraud-db` took 6:13 to start from stopped before timing out on a changed laptop IP. On 28 Nov, rebooting the replacement MLflow EC2 instance cleared the post-expiry backoff in 1:35, and the drill itself finished in 0:34 from Richard Go's laptop.
 
-The 17 Nov and 28 Nov drills ran from Richard Go's laptop, on a network that is TO RECORD.
+The 17 Nov and 28 Nov drills ran from Richard Go's laptop, on a network that was not recorded. Future drills and #29 rehearsals should record the network name alongside the timing.
 
 ## Failure tests
 
