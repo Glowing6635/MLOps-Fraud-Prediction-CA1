@@ -4,6 +4,8 @@
   reviews, branch synchronisation and releases.
 - [Decision log](decision-log.md) — major decisions, with their dates, owners
   and reasons.
+- [Failure log](failure-log.md) — every injected or real failure, what was
+  expected, what happened and how long recovery took.
 - [Feature pipeline](feature-pipeline.md) — feature groups and how to load a
   logged or registered pipeline.
 - [MLflow server design](mlflow-design.md) — why the server keeps its data in
