@@ -47,6 +47,7 @@ def mlflow_settings(tmp_path, monkeypatch):
     tracking_uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
     monkeypatch.setenv("MLFLOW_TRACKING_URI", tracking_uri)
     monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "pipeline-test")
+    monkeypatch.delenv("MLFLOW_REGISTRY_URI", raising=False)
     monkeypatch.delenv("MLFLOW_EXPERIMENT_ID", raising=False)
     monkeypatch.setattr(mlflow.tracking._tracking_service.utils, "_tracking_uri", None)
     monkeypatch.setattr(mlflow.tracking._model_registry.utils, "_registry_uri", None)
@@ -115,7 +116,6 @@ def _register_champion(tracking_uri: str) -> str:
     )[list(ORDER_FEATURE_COLUMNS)]
     champion = models.baseline_model().fit(fit_rows, [0, 1])
     mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_registry_uri(tracking_uri)
     with mlflow.start_run(run_name="champion-seed") as run:
         mlflow.sklearn.log_model(
             champion,

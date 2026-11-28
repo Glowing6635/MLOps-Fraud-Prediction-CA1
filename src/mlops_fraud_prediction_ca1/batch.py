@@ -200,7 +200,6 @@ def _count_rows(engine: Engine) -> dict[str, int]:
 def _load_champion(settings: Settings) -> tuple[str, object]:
     """Load `fraud-candidate@champion` and its source run ID from the configured server."""
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
-    mlflow.set_registry_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(settings.mlflow_experiment_name)
     version = MlflowClient().get_model_version_by_alias("fraud-candidate", "champion")
     model = mlflow.sklearn.load_model(f"models:/fraud-candidate/{version.version}")
