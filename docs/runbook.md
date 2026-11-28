@@ -185,7 +185,7 @@ Each machine that will run the drill, which is each engineer's laptop and the de
 
 ### Drill results
 
-Times are minutes and seconds from the start of `uv run restart-drill`, so 1:04 is one minute and four seconds. The RDS start-up wait is the time `time aws rds wait db-instance-available` printed in step 2, before the drill started. These results move to the team's failure log once #31 adds it.
+Times are minutes and seconds from the start of `uv run restart-drill`, so 1:04 is one minute and four seconds. The RDS start-up wait is the time `time aws rds wait db-instance-available` printed in step 2, before the drill started. These results are also recorded alongside #29 rehearsals in [the failure log](failure-log.md).
 
 | Date | RDS stopped for | RDS start-up wait | RDS answers | MLflow answers | Model check passes | Total | MLflow run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -232,3 +232,28 @@ For an isolated local rehearsal, follow the
 They require verified originals of both approved artifacts. To exercise the
 separate packaged-pipeline reload on frozen data, use the
 [local reload command](feature-pipeline.md#verify-a-real-local-fit-and-reload).
+
+## Pre-demo checklist
+
+Run this once during a rehearsal, and again 30 minutes before the stakeholder demo. Each step says what a pass looks like. Stop at the first step that fails and fix it before going on. The commands are for PowerShell, from the repository root. Record each timed rehearsal and its stage times in [the failure log](failure-log.md).
+
+1. **The sandbox is started.** Start it on the sandbox's start page, paste its fresh credentials into `~/.aws/credentials`, then run `aws sts get-caller-identity`. It passes when it prints the sandbox's account.
+2. **RDS is running.** `aws rds describe-db-instances --db-instance-identifier fraud-db --region us-east-1 --query 'DBInstances[0].DBInstanceStatus' --output text` prints `available`. If it prints `stopped`, run `aws rds start-db-instance --db-instance-identifier fraud-db --region us-east-1`. If it prints `stopping`, run the start command once it prints `stopped`. After starting, or if it prints `starting`, run `aws rds wait db-instance-available --db-instance-identifier fraud-db --region us-east-1`.
+3. **Elastic Beanstalk is healthy.** `aws elasticbeanstalk describe-environments --application-name mlflow-server --environment-names mlflow --region us-east-1 --query 'Environments[0].[Status,Health]' --output text` prints `Ready` and `Green`.
+4. **Each laptop reaches RDS.** On every engineer's laptop, `uv run rds-schema check` prints `Connected to`, then the database's tables. A time-out means that laptop's address is missing from the security group. To add it, find the address with `curl.exe -s https://checkip.amazonaws.com` and the security group with `aws rds describe-db-instances --db-instance-identifier fraud-db --region us-east-1 --query 'DBInstances[0].VpcSecurityGroups[0].VpcSecurityGroupId' --output text`, then run `aws ec2 authorize-security-group-ingress --group-id <security group> --protocol tcp --port 3306 --cidr <address>/32 --region us-east-1`.
+5. **Each laptop points at the expected database and experiment, and its MLflow login works.** On every engineer's laptop, this prints the database host, name and user, the MLflow server and experiment, and the experiment's ID. It prints no password, logs nothing, and gives up within a minute if the server does not answer:
+
+   ```powershell
+   uv run python -c "import os, mlflow; os.environ.setdefault('MLFLOW_HTTP_REQUEST_MAX_RETRIES', '2'); os.environ.setdefault('MLFLOW_HTTP_REQUEST_TIMEOUT', '10'); from mlops_fraud_prediction_ca1.config import load_settings; s = load_settings(); print(s.db_host, s.db_name, s.db_user, s.mlflow_tracking_uri, s.mlflow_experiment_name); mlflow.set_tracking_uri(s.mlflow_tracking_uri); print(mlflow.get_experiment_by_name(s.mlflow_experiment_name).experiment_id)"
+   ```
+
+   In a rehearsal, the database is `rehearsal` and the experiment's name starts with `rehearsal`, as #24's reset command requires in pull request #160. At the demo, they are `fraud` and `fraud-prediction`. The host is `fraud-db`'s endpoint on both. The laptop that runs `uv run run-batch` uses a `<name>_writer` user, since a `<name>_reader` user can't load rows. An error with `error code 401` or `You are not authenticated` means a wrong MLflow login, and `'NoneType' object has no attribute 'experiment_id'` means the experiment doesn't exist.
+6. **No secret reaches rehearsal logs or MLflow records.** During one rehearsal, tee `uv run run-batch` output into `output/rehearsal-pipeline.log` and save exported Prefect flow-run logs to `output/rehearsal-prefect.log`, then check both files and all MLflow runs in the rehearsal experiment without printing secret values:
+
+   ```powershell
+   uv run python -c "import os, pathlib, mlflow; os.environ.setdefault('MLFLOW_HTTP_REQUEST_MAX_RETRIES', '2'); os.environ.setdefault('MLFLOW_HTTP_REQUEST_TIMEOUT', '10'); from mlops_fraud_prediction_ca1.config import load_settings; s = load_settings(); secrets = [x for x in (s.db_password, s.mlflow_tracking_password) if x]; logs = [pathlib.Path(p) for p in ('output/rehearsal-pipeline.log', 'output/rehearsal-prefect.log')]; missing = [str(p) for p in logs if not p.exists()]; assert not missing, f'missing logs: {missing}'; mlflow.set_tracking_uri(s.mlflow_tracking_uri); exp = mlflow.get_experiment_by_name(s.mlflow_experiment_name); assert exp is not None; runs = mlflow.search_runs(experiment_ids=[exp.experiment_id]); log_hits = sum(sum(x in p.read_text(errors='ignore') for x in secrets) for p in logs); mlf_hits = sum(any(x in str(v) for x in secrets) for v in runs.to_numpy().ravel()); print('password_hits:', log_hits, mlf_hits)"
+   ```
+
+   It passes only when it prints `password_hits: 0 0`. Delete the captured log files after recording the pass, and never commit files under `output/`.
+
+Never open, download or test the first real batch's URLs before the demo, in this checklist or anywhere else. The first thing to read them is `uv run run-batch` at the demo.
