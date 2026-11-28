@@ -72,6 +72,15 @@ It then prints the rows added, already stored and rejected per table. Loading th
 
 `docs/data-dictionary.md` explains every table and column. The schema is frozen before data loading (issue #20) starts: after that, any change to `schema.sql` needs the team's agreement first.
 
+## Rehearsal reset and practice batches
+
+Use the [PBI #24 rehearsal procedure](rehearsal-batches.md#rebuilding-the-rehearsal-environment-reset-command)
+to select the isolated database and experiment with #2 settings, rebuild
+from the three base CSVs and serve synthetic batches from a private bucket.
+The live helper keeps signed links available after it exits and prints
+the explicit teardown command. Run that cleanup after using the links
+in the signing session.
+
 ## Champion alias move and rollback
 
 To move the `champion` alias to another registered version, or to roll it back, use `champion.move_champion(client, "fraud-candidate", "<version>", "reason")`. Every move records `previous_champion_version` and the reason on the new champion and gives the old champion the `challenger` alias. To roll back, read the `previous_champion_version` tag on the current champion and pass that version to the same call. Run one registry operation at a time, then read both aliases and the tag to confirm. The full steps, including a failed write, are in `docs/champion.md` under "Move the alias and roll back".
