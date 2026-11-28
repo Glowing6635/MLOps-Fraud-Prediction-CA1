@@ -118,20 +118,35 @@ no fresh AWS or SQL observations. See [decision D24-02](decision-log.md#d24-02-b
 | Criterion | Evidence disposition for draft #160 |
 | --- | --- |
 | AC1 · Configured database, experiment and reader access | Supported by the dated #2 RDS and active MLflow matches above and by both distinct SELECT-only receipts. |
-| AC2 · Guarded rebuild | Supported by the historical rebuild and the draft's offline team-target refusal checks below. |
+| AC2 · Guarded rebuild | Supported by the verified historical rebuild receipt and the exact-head offline refusal checks below. Current teardown status is unknown. |
 | AC3 · Synthetic practice batches | Supported by the historical loads of two regular batches and the edge batch below. |
 | AC4 · Same-session private S3 delivery | Supported by the historical same-session run and private S3 verification below. The later cleanup changes retain their offline coverage. |
 
-Draft #160 still awaits feature review.
+Draft #160 is prepared for final review after #186 merges. PBI #24 and its AC2 checklist item remain open.
 
 ### AC2–AC4 · Reset, synthetic batches and private delivery
 
-- **AC2.** The 26 November live `uv run rehearsal-reset --data-dir data`
-  completed against the rehearsal database and experiment. It rebuilt the four
-  tables from three base CSVs and loaded 901,312 customers, 949,889 orders and
-  949,872 labels (live receipt 5, `8f09a48`). Draft `4602406e` has
-  regression tests for refusal of both team targets before database or
-  MLflow operations.
+- **AC2 live rebuild.** On 26 November 2026 (14:24–14:53 UTC),
+  `uv run rehearsal-reset --data-dir data` exited 0 against the rehearsal
+  database and MLflow experiment. It rebuilt the four tables from the three
+  base CSVs and loaded 901,312 customers, 949,889 orders and 949,872 labels.
+  It rejected 444 labels with no matching order and two with no matching
+  customer. It deleted zero MLflow runs. The source for receipt 5 is
+  `8f09a4802b23667eb3ac0ee051e9a1ec04252b54:docs/evidence/24-live-evidence.md`.
+  Its file SHA-256 matched the recovered coordinator receipt.
+- **AC2 cleanup follow-up.** The later 26 November cleanup rebuild lost its
+  MySQL connection, and the subsequent AWS cleanup calls failed after session
+  credentials expired. On 27 November the follow-up rebuild exited 0 with
+  the same counts, and the removal of the runner ingress rules was verified.
+  RDS was observed in `stopping`. Current teardown status is unknown.
+  The follow-up source is
+  `d81a156fd1da2a2a0ccf0be75b79fb6eeb5c8f05:docs/evidence/24-live-evidence.md`.
+- **AC2 offline refusal.** At draft #160 head
+  `6688380d53379023a16c4578f604af3265cdfff9`, five regression cases passed in
+  [`test_rehearsal_reset.py`](../src/mlops_fraud_prediction_ca1/test_rehearsal_reset.py).
+  The cases cover rejection of both team target names, including configured
+  names with a rehearsal prefix. A rebuild with a team database name made
+  no database or MLflow calls.
 - **AC3.** The 26 November live loader accepted 40 customers, 120 orders and
   120 labels from each of the two regular synthetic batches. The edge batch
   included the unseen payment category and loaded 4 customers, 11 orders and
