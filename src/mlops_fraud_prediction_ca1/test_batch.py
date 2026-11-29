@@ -1,4 +1,5 @@
 import functools
+import hashlib
 import http.server
 import re
 import threading
@@ -11,7 +12,7 @@ import pytest
 import skops.io
 from mlflow import MlflowClient
 
-from . import batch, models, retrain
+from . import batch, models, retrain, retrain_inputs
 from .config import SettingError, load_settings
 from .training import ORDER_FEATURE_COLUMNS
 
@@ -93,7 +94,7 @@ def _practice_batch(write_batch):
     orders, labels = [], []
     for i in range(60):
         day = f"2023-01-{1 + i % 28:02d}" if i < 40 else f"2023-04-{1 + i % 10:02d}"
-        fraud = int(i % 4 == 0)
+        fraud = int(i % 4 == 0 or i == 59)
         value = 100.0 if fraud else 10.0
         orders.append(f"MY,o{i},Delivery,Credit Card,{value},1.0,0.0,{day}")
         labels.append(f"MY,o{i},c{i % 10},{2 if i == 1 else fraud}")
@@ -116,6 +117,7 @@ def _register_champion(tracking_uri: str) -> str:
     )[list(ORDER_FEATURE_COLUMNS)]
     champion = models.baseline_model().fit(fit_rows, [0, 1])
     mlflow.set_tracking_uri(tracking_uri)
+    mlflow.set_experiment("champion-seed")
     with mlflow.start_run(run_name="champion-seed") as run:
         mlflow.sklearn.log_model(
             champion,
@@ -132,15 +134,142 @@ def _register_champion(tracking_uri: str) -> str:
     return run_id
 
 
-def test_a_batch_runs_every_stage_within_its_budget_and_reports(
-    database, write_batch, file_server, mlflow_settings, monkeypatch, capsys
-):
+@pytest.fixture
+def pinned_inputs(tmp_path, mlflow_settings, monkeypatch):
     champion_run_id = _register_champion(mlflow_settings.mlflow_tracking_uri)
+    path = tmp_path / "frozen-validation.csv"
+    rows = pd.DataFrame(
+        {
+            "order_id": [f"o{i}" for i in range(40, 59)],
+            "country_code": "MY",
+            "customer_id": [f"c{i % 10}" for i in range(40, 59)],
+            "order_date": [f"2023-04-{1 + i % 10:02d}" for i in range(40, 59)],
+            "collect_type": "delivery",
+            "payment_method": "credit card",
+            "order_value": [100.0 if i % 4 == 0 else 10.0 for i in range(40, 59)],
+            "num_items_ordered": 1.0,
+            "is_fraud": [int(i % 4 == 0) for i in range(40, 59)],
+        }
+    )
+    rows.to_csv(path, index=False)
+    pins = {
+        "RETRAIN_VALIDATION_CSV": str(path),
+        "RETRAIN_VALIDATION_SHA256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "RETRAIN_CHAMPION_MODEL_NAME": "fraud-candidate",
+        "RETRAIN_CHAMPION_MODEL_VERSION": "1",
+        "RETRAIN_CHAMPION_RUN_ID": champion_run_id,
+    }
+    for name, value in pins.items():
+        monkeypatch.setenv(name, value)
+    return rows, champion_run_id
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "error"),
+    [
+        ("RETRAIN_VALIDATION_CSV", None, "Set RETRAIN_VALIDATION_CSV"),
+        (
+            "RETRAIN_VALIDATION_SHA256",
+            "0" * 64,
+            "does not match RETRAIN_VALIDATION_SHA256",
+        ),
+        ("RETRAIN_CHAMPION_RUN_ID", "0" * 32, "belongs to a different MLflow run"),
+    ],
+)
+def test_bad_pins_stop_before_fetch_or_load(
+    pinned_inputs, setting, value, error, monkeypatch, capsys
+):
+    if value is None:
+        monkeypatch.delenv(setting)
+    else:
+        monkeypatch.setenv(setting, value)
+    monkeypatch.setattr(
+        batch, "read_batch", lambda *args, **kwargs: pytest.fail("fetch")
+    )
+    monkeypatch.setattr(batch, "load_batch", lambda *args: pytest.fail("load"))
+
+    assert batch.main(URLS) == 1
+
+    output = capsys.readouterr()
+    assert output.err.startswith("Batch stopped: ")
+    assert error in output.err
+    assert "Clean and load:" not in output.out
+    assert mlflow.get_experiment_by_name("pipeline-test") is None
+
+
+def test_frozen_export_preserves_an_order_without_a_customer(tmp_path):
+    csv = tmp_path / "validation.csv"
+    csv.write_text(
+        "country_code,order_id,customer_id,order_date,is_fraud,collect_type,"
+        "payment_method,order_value,num_items_ordered\n"
+        "MY,001,,2023-04-01,1,delivery,balance,9.5,1\n"
+    )
+    rows = retrain_inputs._validation_export(
+        csv, hashlib.sha256(csv.read_bytes()).hexdigest()
+    )
+    assert list(rows["order_id"]) == ["001"]
+    assert rows["customer_id"].isna().all()
+
+
+def test_a_stale_champion_pin_stops_before_fetch(pinned_inputs, monkeypatch, capsys):
+    client = MlflowClient()
+    newer = client.copy_model_version("models:/fraud-candidate/1", "fraud-candidate")
+    client.set_registered_model_alias("fraud-candidate", "champion", newer.version)
+    monkeypatch.setattr(
+        batch, "read_batch", lambda *args, **kwargs: pytest.fail("fetch")
+    )
+
+    assert batch.main(URLS) == 1
+    assert (
+        "Pinned champion does not match the current champion alias"
+        in capsys.readouterr().err
+    )
+
+
+def test_a_batch_runs_every_stage_within_its_budget_and_reports(
+    database,
+    write_batch,
+    file_server,
+    pinned_inputs,
+    mlflow_settings,
+    monkeypatch,
+    capsys,
+):
+    frozen_rows, champion_run_id = pinned_inputs
+    compare = []
+    snapshot_calls = []
+    score = batch.score_labelled_rows
+    train = batch.train
+    read_snapshot = batch.read_training_snapshot
+
+    def score_champion(model, rows, **kwargs):
+        compare.append(("champion", rows))
+        return score(model, rows, **kwargs)
+
+    def train_candidate(model, *, labelled_windows, tags, **kwargs):
+        compare.append((tags["model"], labelled_windows[1]))
+        return train(model, labelled_windows=labelled_windows, tags=tags, **kwargs)
+
+    def read_training_snapshot(engine):
+        snapshot_calls.append(engine)
+        return read_snapshot(engine)
+
+    monkeypatch.setattr(batch, "score_labelled_rows", score_champion)
+    monkeypatch.setattr(batch, "train", train_candidate)
+    monkeypatch.setattr(batch, "read_training_snapshot", read_training_snapshot)
     monkeypatch.setattr(batch, "create_db_engine", lambda settings: database)
     files = _practice_batch(write_batch)
     urls = [f"{file_server}/{Path(path).name}" for path in files]
 
     assert batch.main(urls) == 0
+    assert snapshot_calls == [database]
+    assert [name for name, _ in compare] == [
+        "champion",
+        "boosted-trees-v2",
+        "baseline-logistic",
+    ]
+    for _, scored in compare:
+        pd.testing.assert_frame_equal(scored, frozen_rows, check_dtype=False)
 
     experiment = mlflow.get_experiment_by_name("pipeline-test").experiment_id
     runs = mlflow.search_runs([experiment], output_format="list")
@@ -160,31 +289,26 @@ def test_a_batch_runs_every_stage_within_its_budget_and_reports(
 
 
 def test_run_batch_wires_retrain_offline_and_isolates_candidate_failures(
-    tmp_path, write_batch, file_server, mlflow_settings, monkeypatch, capsys
+    write_batch, file_server, pinned_inputs, monkeypatch, capsys
 ):
-    champion_run_id = _register_champion(mlflow_settings.mlflow_tracking_uri)
     files = _practice_batch(write_batch)
     urls = [f"{file_server}/{Path(path).name}" for path in files]
 
-    all_rows = pd.DataFrame(
+    _, champion_run_id = pinned_inputs
+    train_rows = pd.DataFrame(
         {
-            "order_id": [f"o{i}" for i in range(60)],
+            "order_id": [f"o{i}" for i in range(40)],
             "country_code": "MY",
-            "customer_id": [f"c{i % 10}" for i in range(60)],
-            "order_date": [
-                f"2023-01-{1 + i % 28:02d}" if i < 40 else f"2023-04-{1 + i % 10:02d}"
-                for i in range(60)
-            ],
+            "customer_id": [f"c{i % 10}" for i in range(40)],
+            "order_date": [f"2023-01-{1 + i % 28:02d}" for i in range(40)],
             "batch_id": "b1",
             "collect_type": "delivery",
             "payment_method": "credit card",
-            "order_value": [100.0 if i % 4 == 0 else 10.0 for i in range(60)],
+            "order_value": [100.0 if i % 4 == 0 else 10.0 for i in range(40)],
             "num_items_ordered": 1,
-            "is_fraud": [None if i == 1 else int(i % 4 == 0) for i in range(60)],
+            "is_fraud": [None if i == 1 else int(i % 4 == 0) for i in range(40)],
         }
     )
-    train_rows = all_rows.iloc[:40].copy()
-    val_rows = all_rows.iloc[40:].copy()
 
     class _FakeEngine:
         def dispose(self):
@@ -196,9 +320,6 @@ def test_run_batch_wires_retrain_offline_and_isolates_candidate_failures(
         batch,
         "read_training_snapshot",
         lambda engine: (train_rows, {"excluded_date_rows": 0, "excluded_late_rows": 0}),
-    )
-    monkeypatch.setattr(
-        batch, "read_labelled_orders", lambda engine, *, purpose, **kwargs: val_rows
     )
     counts_seq = iter(
         [
@@ -251,7 +372,7 @@ def test_run_batch_wires_retrain_offline_and_isolates_candidate_failures(
             seed=base.seed,
         )
 
-    monkeypatch.setattr(batch, "team_evaluation_inputs", _broken_manifest)
+    monkeypatch.setattr(retrain_inputs, "team_evaluation_inputs", _broken_manifest)
     monkeypatch.setattr(
         batch,
         "_count_rows",
@@ -264,7 +385,7 @@ def test_run_batch_wires_retrain_offline_and_isolates_candidate_failures(
 
 
 def test_a_failed_download_stops_the_run_at_its_stage(
-    file_server, mlflow_settings, capsys
+    file_server, pinned_inputs, capsys
 ):
     tables = ("customers", "orders", "labels")
     urls = [f"{file_server}/{table}_b1.csv" for table in tables]

@@ -38,6 +38,7 @@ import tempfile
 import time
 import warnings
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -48,6 +49,8 @@ import numpy as np
 import pandas as pd
 import skops.io
 from dotenv import load_dotenv
+from mlflow.entities import LoggedModelOutput, LoggedModelStatus
+from mlflow.models import Model
 from sklearn.base import clone
 
 from mlops_fraud_prediction_ca1.cleaning import CLEANING_POLICY_VERSION, clean_frame
@@ -222,13 +225,20 @@ def _add_history(
     train_x: pd.DataFrame,
     validation_keys: pd.DataFrame,
     validation_x: pd.DataFrame,
+    *,
+    history_from_training_only: bool,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Add the v2 customer-history counts (decision D22-01) to both windows.
 
     Training orders read the training labels and validation orders read the training
-    and validation labels; either way only earlier orders count, with the label delay.
+    and validation labels in evaluation mode. In release the training snapshot
+    already covers that window. Both apply strict as-of dates and the label delay.
     """
-    seen = pd.concat([train_keys, validation_keys], ignore_index=True)
+    seen = (
+        train_keys
+        if history_from_training_only
+        else pd.concat([train_keys, validation_keys], ignore_index=True)
+    )
     return (
         pd.concat([train_x, customer_history_features(train_keys, train_keys)], axis=1),
         pd.concat(
@@ -283,6 +293,7 @@ def fit_and_score(
     exploratory: bool = False,
     labelled_windows: tuple[pd.DataFrame, pd.DataFrame] | None = None,
     history: bool = False,
+    history_from_training_only: bool = False,
     country_input: bool = False,
     recency_half_life_days: float | None = None,
 ) -> FitResult:
@@ -300,7 +311,9 @@ def fit_and_score(
     DataFrame of the feature columns. `seed` goes to every `random_state` parameter it
     has; with `None`, the estimator keeps its own. `k` is the daily review capacity for
     the top-K evaluator, set before any result is seen.
-    `history` adds the three v2 customer-history counts (decision D22-01).
+    `history` adds the three v2 customer-history counts (decision D22-01). With
+    `history_from_training_only`, scoring uses the training snapshot as its entire
+    history, so a scored order already in the snapshot is counted at most once.
     `country_input` adds the order's `country_code` as a text column (D22-03).
     `recency_half_life_days` weights training rows by exponential decay from the
     latest training `order_date` without weighting validation rows (D22-03).
@@ -326,7 +339,11 @@ def fit_and_score(
     )
     if history:
         train_x, validation_x = _add_history(
-            train_keys, train_x, validation_keys, validation_x
+            train_keys,
+            train_x,
+            validation_keys,
+            validation_x,
+            history_from_training_only=history_from_training_only,
         )
     if country_input:
         train_x = _with_country(train_keys, train_x)
@@ -379,6 +396,45 @@ def _model_pip_requirements() -> list[str]:
     return list(dict.fromkeys(reqs))
 
 
+def _check_model_size(size: int, limit: int) -> None:
+    if size > limit:
+        raise ValueError(
+            f"The model is {size} bytes, over the limit of {limit},"
+            " so it was not logged."
+        )
+
+
+def _log_capped_model(
+    package: Path,
+    metadata: Model,
+    payload_size: int,
+    limit: int,
+    params: dict,
+) -> tuple[str, int]:
+    # Reserve MLflow's IDs before sizing the final MLmodel manifest. Upload the
+    # measured directory directly: sklearn.log_model would serialize it again.
+    logged = mlflow.initialize_logged_model(
+        name="model", params={key: str(value) for key, value in params.items()}
+    )
+    client = mlflow.MlflowClient()
+    try:
+        metadata.artifact_path = logged.artifact_location
+        metadata.run_id = logged.source_run_id
+        metadata.model_id = logged.model_id
+        metadata.model_uuid = logged.model_id
+        manifest = package / "MLmodel"
+        metadata.save(str(manifest))
+        size = payload_size + manifest.stat().st_size
+        _check_model_size(size, limit)
+        client.log_model_artifacts(logged.model_id, str(package))
+        mlflow.log_outputs([LoggedModelOutput(logged.model_id, step=0)])
+    except Exception:
+        client.finalize_logged_model(logged.model_id, LoggedModelStatus.FAILED)
+        raise
+    client.finalize_logged_model(logged.model_id, LoggedModelStatus.READY)
+    return logged.model_id, size
+
+
 def train(
     estimator,
     data_dir: str | Path | None = None,
@@ -391,6 +447,7 @@ def train(
     extra_metrics: Callable[[FitResult], dict[str, float]] | None = None,
     max_model_size_bytes: int | None = None,
     history: bool = False,
+    history_from_training_only: bool = False,
     country_input: bool = False,
     recency_half_life_days: float | None = None,
 ) -> tuple[str, FitResult]:
@@ -405,9 +462,10 @@ def train(
     its child.
 
     `extra_metrics` turns the result into more metrics for the run, such as a
-    comparison with the champion. Raises `ValueError`, before anything is logged, if
-    one has a harness metric's name, or if the saved model is over
-    `max_model_size_bytes`.
+    comparison with the champion. Raises `ValueError` if one has a harness metric's
+    name or if the model package exceeds `max_model_size_bytes`. No model files are
+    uploaded on a size rejection. If the final lineage metadata pushes the package
+    over the limit, MLflow records the run and logged model as failed.
     """
     _use_experiment()
     dirty = bool(_git("status", "--porcelain", "--untracked-files=no"))
@@ -425,6 +483,7 @@ def train(
         exploratory=exploratory,
         labelled_windows=labelled_windows,
         history=history,
+        history_from_training_only=history_from_training_only,
         country_input=country_input,
         recency_half_life_days=recency_half_life_days,
     )
@@ -452,72 +511,81 @@ def train(
         metrics[f"precision_{suffix}"] = at.precision
         metrics[f"recall_{suffix}"] = at.recall
 
-    # MLflow saves with skops, which loads only the types listed here. The model was
-    # just fitted in this process, so every type in it is trusted.
-    trusted = skops.io.get_untrusted_types(data=skops.io.dumps(result.model))
-    reqs = _model_pip_requirements()
-    with tempfile.TemporaryDirectory() as folder:
-        mlflow.sklearn.save_model(
-            result.model,
-            Path(folder, "model"),
-            skops_trusted_types=trusted,
-            pip_requirements=reqs,
-        )
-        size = sum(
-            path.stat().st_size for path in Path(folder).rglob("*") if path.is_file()
-        )
-    if max_model_size_bytes is not None and size > max_model_size_bytes:
-        raise ValueError(
-            f"The model is {size} bytes, over the limit of {max_model_size_bytes},"
-            " so it was not logged."
-        )
-    metrics["model_size_bytes"] = size
     extra = extra_metrics(result) if extra_metrics else {}
-    if clash := sorted(metrics.keys() & extra.keys()):
+    if clash := sorted((metrics.keys() | {"model_size_bytes"}) & extra.keys()):
         raise ValueError(
             f"These extra metrics are harness metrics: {', '.join(clash)}."
         )
     metrics |= extra
+    params = {
+        **model_params,
+        "model_class": type(estimator).__name__,
+        "k": k,
+        "seed": seed,
+        "exploratory": exploratory,
+        "history_features": history,
+        **({"history_from_training_only": True} if history_from_training_only else {}),
+        "country_input": country_input,
+        "recency_half_life_days": recency_half_life_days,
+        "label_delay_days": ASSUMED_LABEL_DELAY_DAYS,
+        "cleaning_policy_version": CLEANING_POLICY_VERSION,
+        **{name: getattr(policy, name).isoformat() for name in _CUTOFFS},
+        **data,
+    }
 
-    with mlflow.start_run(nested=True) as run:
-        mlflow.log_params(
-            {
-                **model_params,
-                "model_class": type(estimator).__name__,
-                "k": k,
-                "seed": seed,
-                "exploratory": exploratory,
-                "history_features": history,
-                "country_input": country_input,
-                "recency_half_life_days": recency_half_life_days,
-                "label_delay_days": ASSUMED_LABEL_DELAY_DAYS,
-                "cleaning_policy_version": CLEANING_POLICY_VERSION,
-                **{name: getattr(policy, name).isoformat() for name in _CUTOFFS},
-                **data,
-            }
+    # MLflow saves with skops, which loads only the types listed here. The model was
+    # just fitted in this process, so every type in it is trusted.
+    trusted = skops.io.get_untrusted_types(data=skops.io.dumps(result.model))
+    save_options = {
+        "skops_trusted_types": trusted,
+        "pip_requirements": _model_pip_requirements(),
+    }
+    with ExitStack() as staging:
+        package = Path(staging.enter_context(tempfile.TemporaryDirectory()), "model")
+        metadata = Model()
+        mlflow.sklearn.save_model(
+            result.model, package, mlflow_model=metadata, **save_options
         )
-        mlflow.set_tags(
-            {
-                **(tags or {}),
-                "git_commit": _git("rev-parse", "HEAD"),
-                "git_dirty": dirty,
-                # CI runners and new laptops often have no git identity.
-                "author": _git("config", "--default", "unknown", "user.name"),
-            }
+        manifest = package / "MLmodel"
+        payload_size = sum(
+            path.stat().st_size
+            for path in package.rglob("*")
+            if path != manifest and path.is_file()
         )
-        log_diagnostics(result.diagnostics)
-        # Log the metrics after the model: MLflow copies every metric already on the
-        # run to the logged model with one request each, which is slow on a distant server.
-        mlflow.sklearn.log_model(
-            result.model,
-            name="model",
-            skops_trusted_types=trusted,
-            pip_requirements=reqs,
-        )
-        # An undefined ratio (no order selected, or no fraud) is left out, not logged as 0.
-        mlflow.log_metrics(
-            {name: value for name, value in metrics.items() if value is not None}
-        )
+        if max_model_size_bytes is not None:
+            # If the payload alone exceeds the limit, no tracking IDs are needed.
+            _check_model_size(payload_size, max_model_size_bytes)
+
+        with mlflow.start_run(nested=True) as run:
+            mlflow.log_params(params)
+            mlflow.set_tags(
+                {
+                    **(tags or {}),
+                    "git_commit": _git("rev-parse", "HEAD"),
+                    "git_dirty": dirty,
+                    # CI runners and new laptops often have no git identity.
+                    "author": _git("config", "--default", "unknown", "user.name"),
+                }
+            )
+            model_id = None
+            if max_model_size_bytes is None:
+                size = payload_size + manifest.stat().st_size
+            else:
+                model_id, size = _log_capped_model(
+                    package, metadata, payload_size, max_model_size_bytes, params
+                )
+            staging.close()
+            metrics["model_size_bytes"] = size
+            log_diagnostics(result.diagnostics)
+            # Log the metrics after the model: MLflow copies every metric already on the
+            # run to the logged model with one request each, which is slow on a distant server.
+            if max_model_size_bytes is None:
+                mlflow.sklearn.log_model(result.model, name="model", **save_options)
+            # An undefined ratio (no order selected, or no fraud) is left out.
+            mlflow.log_metrics(
+                {name: value for name, value in metrics.items() if value is not None},
+                model_id=model_id,
+            )
     return run.info.run_id, result
 
 
@@ -527,22 +595,29 @@ def score_labelled_rows(
     *,
     k: int,
     history_rows: pd.DataFrame | None = None,
+    history_from_training_only: bool = False,
 ) -> TopKReport:
     """Score labelled order rows with a fitted model and evaluate them at K and 2K.
 
     `rows` are as for `fit_and_score`'s `labelled_windows`, so a model fitted elsewhere,
     such as the champion, is scored on the same features as a harness run. A model
     fitted with the country input (D22-03) or customer history (D22-01) receives those
-    columns in its expected order.
+    columns in its expected order. With `history_from_training_only`, use only
+    the supplied `history_rows` for history.
     """
     keys, features = _labelled_inputs(rows)
     model_cols = list(getattr(estimator, "feature_names_in_", ()))
     if any(col in model_cols for col in HISTORY_COLUMNS):
-        seen = (
-            keys
-            if history_rows is None
-            else pd.concat([_labelled_inputs(history_rows)[0], keys], ignore_index=True)
-        )
+        seen = keys
+        if history_rows is not None:
+            past = history_rows[_KEYS]
+            seen = (
+                past
+                if history_from_training_only
+                else pd.concat([past, keys], ignore_index=True)
+            )
+        elif history_from_training_only:
+            raise ValueError("Supply the training snapshot for release history.")
         features = pd.concat([features, customer_history_features(keys, seen)], axis=1)
     if "country_code" in model_cols:
         features = _with_country(keys, features)

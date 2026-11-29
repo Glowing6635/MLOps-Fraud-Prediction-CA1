@@ -20,6 +20,9 @@ using `.env.example`. The preflight requires the database host, name, username
 and password, plus the MLflow tracking URI, experiment name, username
 (`MLFLOW_TRACKING_USERNAME`) and password (`MLFLOW_TRACKING_PASSWORD`).
 
+Set the [frozen validation and champion pins](docs/retraining.md#frozen-evaluation-for-run-batch)
+in your environment or `.env` before running the batch.
+
 Set `CUSTOMERS_URL`, `ORDERS_URL` and `LABELS_URL` to the corresponding CSV URLs.
 Pass them in that order and quote each URL to preserve its query string.
 
@@ -28,6 +31,8 @@ uv run run-batch "$CUSTOMERS_URL" "$ORDERS_URL" "$LABELS_URL"
 ```
 
 `docs/runbook.md`, "Running a batch", says what the command prints and how to time it.
+After the team unlocks the holdout, use the [released-batch command](docs/retraining.md#released-batches)
+with the completed #23 run ID.
 
 ### Final test-window scoring
 
