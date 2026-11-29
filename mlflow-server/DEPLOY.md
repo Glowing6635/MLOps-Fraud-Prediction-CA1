@@ -69,6 +69,7 @@ CNAME prefix. Use the existing environment's prefix for a redeploy.
 | Setting | Value |
 | --- | --- |
 | Application and environment | `mlflow-server` and `mlflow` (override environment with `EB_ENV_NAME`) |
+| Parameter Store path | `/mlflow/` (override with `SSM_PREFIX=/mlflow-<env>/`) |
 | Region | `us-east-1` (override with `AWS_DEFAULT_REGION` to match the resources and image) |
 | Platform and capacity | Docker, single instance, `t3.small` (2 GB) |
 | Service role and instance profile | Existing sandbox `LabRole` and `LabInstanceProfile` |
@@ -93,8 +94,8 @@ the literal S3 key prefix without control characters, line breaks, or raw
 fragment and would write under a different key. On redeploy, the artifact
 destination must appear exactly once in the deployed application environment
 namespace. The allowed host and origin must match the CNAME, and the secret
-settings must refer to the four documented Parameter Store paths in the current
-account and region. If the read fails or a setting is missing or invalid, the
+settings must refer to the four parameter names under the selected
+`SSM_PREFIX` in the current account and region. If the read fails or a setting is missing or invalid, the
 script stops and prints only setting names for configuration mismatches. It
 preserves existing properties on redeploy. Set `MLFLOW_ARTIFACTS_DESTINATION`
 on the command line for creation.
@@ -103,6 +104,161 @@ Check that the printed `eb status` reports `Health: Green` and that the final
 `/health` request returns OK. Follow [Check from each laptop](README.md#check-from-each-laptop)
 to verify authenticated logging and persistence. The local URI check does not
 test whether the bucket exists or whether the service can write to it.
+
+### Disposable environment
+
+Use a separate environment to rehearse first boot without using the team's
+databases, credentials or artifact destination. The example uses `p26-rehearsal`
+for the EB environment and `/mlflow-p26-rehearsal/` for its parameters. Pick a
+free CNAME and a globally unique private S3 bucket for this attempt. Use the
+same sandbox account and region as the published image. Confirm that the
+application, ECR image, roles and RDS instance already exist. Record the exact
+environment, CNAME, four parameter names, database names, MySQL user and bucket
+as you create them so you can clean up after a partial deployment.
+
+1. Connect as RDS admin over TLS with certificate verification through the
+   approved database access route. On the existing instance, create two fresh
+   schemas and a MySQL account scoped to them. Use unique names if these example
+   names already exist. Keep the generated database password private.
+
+   ```sql
+   CREATE DATABASE mlflowp26rehearsal;
+   CREATE DATABASE mlflowp26rehearsalauth;
+   CREATE USER 'mlflowp26rehearsal'@'%' IDENTIFIED BY RANDOM PASSWORD;
+   GRANT ALL ON mlflowp26rehearsal.* TO 'mlflowp26rehearsal'@'%';
+   GRANT ALL ON mlflowp26rehearsalauth.* TO 'mlflowp26rehearsal'@'%';
+   ```
+
+2. Create a dedicated, unversioned bucket with public access blocked. Use its
+   `artifacts/` prefix exclusively for this environment. Confirm
+   `LabInstanceProfile` can access the bucket and read the four SecureStrings.
+   Allow port 3306 from the ephemeral EB instance security group to RDS.
+   If Beanstalk creates that group during deploy, identify it from the
+   disposable environment's EC2 instance and add the rule from a second shell
+   while first boot waits for RDS. Record the RDS security group ID and the
+   temporary ingress rule ID.
+3. Create four separate SecureStrings in the sandbox account and deployment
+   region. For the two URIs, use the RDS endpoint, dedicated MySQL user and
+   corresponding database above. Follow the password URI escaping rules in
+   [Settings](README.md#settings).
+
+   | Parameter name | Value |
+   | --- | --- |
+   | `/mlflow-p26-rehearsal/backend-store-uri` | `mysql+pymysql://mlflowp26rehearsal:<encoded-password>@<rds-endpoint>:3306/mlflowp26rehearsal?ssl_ca=/etc/ssl/rds-global-bundle.pem` |
+   | `/mlflow-p26-rehearsal/auth-database-uri` | Same URI with `mlflowp26rehearsalauth` as the database |
+   | `/mlflow-p26-rehearsal/auth-admin-password` | A fresh admin password of at least 12 characters |
+   | `/mlflow-p26-rehearsal/flask-secret-key` | A fresh long random Flask secret |
+
+   Enter the values through the approved secret-entry route. For CLI entry,
+   set `AWS_DEFAULT_REGION` as in step 4, then run this from an interactive
+   Bash shell with tracing off. Paste each value at its hidden prompt.
+   [AWS CLI parameter files](https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-parameters-file.html)
+
+   ```bash
+   (
+     set -eu
+     umask 077
+     secret_file=$(mktemp)
+     trap 'rm -f -- "$secret_file"' EXIT
+     for suffix in backend-store-uri auth-database-uri auth-admin-password flask-secret-key; do
+       IFS= read -r -s -p "Value for $suffix: " secret
+       printf '\n'
+       test -n "$secret"
+       printf '%s' "$secret" > "$secret_file"
+       unset secret
+       aws ssm put-parameter --name "/mlflow-p26-rehearsal/$suffix" \
+         --type SecureString --value "file://$secret_file" --no-overwrite
+     done
+   )
+   ```
+
+   If a name already exists, choose a new namespace and leave the existing
+   parameter intact. Record which writes succeeded if the command stops early.
+4. From `mlflow-server/`, deploy using the names you recorded. Replace the
+   example bucket and CNAME below. Record the generated EB saved configuration
+   name, environment ID and any new application version labels for this
+   attempt. Keep the same environment name, CNAME and `SSM_PREFIX` for a
+   redeploy.
+
+   ```bash
+   export AWS_DEFAULT_REGION=us-east-1
+   export EB_ENV_NAME=p26-rehearsal
+   export SSM_PREFIX=/mlflow-p26-rehearsal/
+   MLFLOW_ARTIFACTS_DESTINATION=s3://example-p26-rehearsal-bucket/artifacts \
+     ./deploy.sh example-p26-rehearsal
+   ```
+
+5. Check for `Health: Green` and a successful `/health` response. Confirm the
+   environment's deployed settings show the four isolated parameter ARNs and
+   dedicated artifact URI. From the repository root, set `MLFLOW_TRACKING_URI`
+   to the disposable tracking URL (for example
+   `http://example-p26-rehearsal.us-east-1.elasticbeanstalk.com`) and
+   `MLFLOW_EXPERIMENT_NAME` to `p26-rehearsal`. Set
+   `MLFLOW_TRACKING_USERNAME=admin` and `MLFLOW_TRACKING_PASSWORD` to the
+   disposable admin password through the approved access route.
+   Run `uv run redeploy-check record`, redeploy using step 4, then run
+   `uv run redeploy-check verify` with the same client settings. Use only the
+   synthetic test data. Record the run ID and verification outcome without
+   copying credentials. Follow the team's access rules for the HTTP endpoint.
+
+#### Disposable cleanup
+
+Confirm the caller identity and region, then match every target below to the
+resources recorded for this attempt. Run the EB CLI commands from
+`mlflow-server/`. Substitute your exact names if you changed the examples.
+After a partial deployment, clean up only resources you confirmed this attempt
+created.
+
+1. Terminate the disposable environment with
+   `eb terminate p26-rehearsal --region "$AWS_DEFAULT_REGION"` and confirm its
+   name at the prompt. Verify it reaches `Terminated` using the recorded
+   environment ID with
+   `aws elasticbeanstalk wait environment-terminated --environment-ids "$environment_id"`.
+   Delete the recorded saved configuration with
+   `eb config delete "$template_name" --region "$AWS_DEFAULT_REGION"`.
+   [EB CLI saved configuration commands](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/eb3-config.html)
+
+   For each recorded application version created by this attempt, check that
+   no other environment uses it, then delete it with
+   `aws elasticbeanstalk delete-application-version --application-name mlflow-server --version-label "$version_label" --delete-source-bundle`.
+   Verify the source bundle is dedicated to that version before using
+   `--delete-source-bundle`.
+2. Delete the four SecureStrings by exact name and confirm the returned
+   `DeletedParameters` list. Check any `InvalidParameters` against the
+   creation record before proceeding.
+
+   ```bash
+   aws ssm delete-parameters --names \
+     /mlflow-p26-rehearsal/backend-store-uri \
+     /mlflow-p26-rehearsal/auth-database-uri \
+     /mlflow-p26-rehearsal/auth-admin-password \
+     /mlflow-p26-rehearsal/flask-secret-key
+   ```
+
+3. Empty the disposable artifact prefix, then remove its dedicated bucket.
+   The bucket removal will fail if objects remain outside that prefix or if
+   the bucket contains object versions. Investigate before deleting anything
+   else.
+
+   ```bash
+   aws s3 rm s3://example-p26-rehearsal-bucket/artifacts/ --recursive
+   aws s3 rb s3://example-p26-rehearsal-bucket
+   ```
+
+4. Connect over the same RDS admin route and remove the two dedicated
+   databases and the dedicated user. Then revoke any temporary RDS ingress rule
+   using the exact ID you recorded:
+   `aws ec2 revoke-security-group-ingress --group-id "$rds_sg_id" --security-group-rule-ids "$rule_id"`.
+
+   ```sql
+   DROP DATABASE mlflowp26rehearsal;
+   DROP DATABASE mlflowp26rehearsalauth;
+   DROP USER 'mlflowp26rehearsal'@'%';
+   ```
+
+5. Clear the disposable client settings and credentials and remove the
+   disposable checkout's `output/redeploy_check.json`. Keep the shared
+   Beanstalk application, ECR image, RDS instance and sandbox roles in place.
 
 ### Troubleshooting
 
