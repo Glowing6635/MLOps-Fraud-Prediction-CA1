@@ -1077,6 +1077,7 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "skops" },
     { name = "sqlalchemy" },
+    { name = "threadpoolctl" },
 ]
 
 [package.dev-dependencies]
@@ -1101,6 +1102,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = "==1.9.1" },
     { name = "skops", specifier = "==0.16.0" },
     { name = "sqlalchemy", specifier = ">=2.1.8" },
+    { name = "threadpoolctl", specifier = ">=3.5" },
 ]
 
 [package.metadata.requires-dev]

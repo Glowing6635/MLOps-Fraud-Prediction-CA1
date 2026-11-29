@@ -16,6 +16,7 @@ dependencies = [
     "scikit-learn==1.9.1",
     "skops==0.16.0",
     "sqlalchemy>=2.1.8",
+    "threadpoolctl>=3.5",
 ]
 
 [project.scripts]
@@ -34,6 +35,7 @@ rehearsal-reset = "mlops_fraud_prediction_ca1.rehearsal_reset:main"
 rule-report = "mlops_fraud_prediction_ca1.rule_report:main"
 champion-scores = "mlops_fraud_prediction_ca1.champion_scores:main"
 final-test = "mlops_fraud_prediction_ca1.final_test:main"
+gpbt-group-leader = "mlops_fraud_prediction_ca1.gpbt_group_leader:main"
 
 [build-system]
 requires = ["uv_build>=0.12.4,<0.13.0"]
