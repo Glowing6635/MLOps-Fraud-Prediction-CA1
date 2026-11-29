@@ -116,7 +116,7 @@ To time a run as the three-minute check (#27) asks, rebuild the rehearsal databa
 Measure-Command { uv run run-batch $env:CUSTOMERS_URL $env:ORDERS_URL $env:LABELS_URL | Out-Default }; $LASTEXITCODE
 ```
 
-On 29 Nov 2026, runs from a laptop outside us-east-1 took between 136.2 and 185.5 seconds in total, and the stage times are in [the failure log](failure-log.md). The latest two took 154.1 and 136.2 seconds. The training read took 35.6 to 53.6 seconds against its 15-second budget, so a run depends on the train and log stage finishing early. A slower network can push the total over 180 seconds, so time the run again on the demo network.
+On 29 Nov 2026, runs from a laptop outside us-east-1 took between 136.2 and 414.7 seconds in total, and the stage times are in [the failure log](failure-log.md). The two best took 154.1 and 136.2 seconds, and a run in the evening, when the route to AWS in the US was congested, took 414.7 seconds. The training read took 35.6 to 53.6 seconds against its 15-second budget, so a run depends on the train and log stage finishing early. A slower network can push the total over 180 seconds, so time the run again on the demo network.
 
 ## Daily review queue
 
