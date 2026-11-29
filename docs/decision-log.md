@@ -34,7 +34,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Loyal definition | D18-01 |
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
-| Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03, D22-04 |
+| Champion selection, v2 features, and registry moves | D15-01 to D15-07, D22-01, D22-03, D22-04 |
 | Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02 |
 | Final test-window evaluation | D23-01 |
 
@@ -412,13 +412,40 @@ training. Preserve existing final-evaluation artifacts when policy changes.
   team route stopped before login at transport and protected configuration.
   SpiralSky owns coordinating the authorized team registry operation and its
   proof. The operator and usable authenticated route remain unverified.
-- Impact: READY registration of Extra Trees and team alias and rollback
-  verification for the elected pair remain outstanding. Recheck the
-  Comparison ID before writing and capture both aliases before and after,
+- Status on 28 November: READY registration of Extra Trees and team alias
+  and rollback verification for the elected pair were outstanding. See
+  [D15-07](#d15-07--retain-v5-and-v6-and-record-extra-trees-v4) for the
+  subsequent registry readback. For an authorized write, recheck the
+  Comparison ID and capture both aliases before and after,
   the READY versions and their sources, `previous_champion_version` and
   rollback instructions. The [local alias procedure](champion.md#rehearse-the-approved-pair-in-a-local-registry)
-  can exercise rollback once the originals are available. The #18 registered
-  champion parity check still requires proof for the accepted team binding.
+  can exercise rollback once the originals are available.
+  [D18-08](#d18-08--verify-the-registered-score-pairs-before-finalizing-18)
+  records the separate #18 champion parity check.
+
+## D15-06 — Retained-trial pair and rollback scope
+
+- Settled: 2026-11-28 at 03:58 UTC by SpiralSky (Product Owner) for the
+  retained trial. Keep the historical HistGB v1 as `champion` and Random
+  Forest v2 as `challenger` for that trial. The D15-03 election still
+  selects HistGB and Extra Trees.
+- The [retained-trial rollback](champion.md#verified-retained-trial-rollback)
+  records the v1/v2 swaps, restored aliases and previous-version tags. The
+  drill applies to the historical pair.
+
+## D15-07 — Retain v5 and v6 and record Extra Trees v4
+
+- Settled: 2026-11-29 by SpiralSky (Product Owner). Keep the team registry's
+  `champion` on v5 and `challenger` on v6. Record the approved Sprint 2 Extra
+  Trees run `8af9db9f95e543cfbfebdef82545322c` as READY `fraud-candidate` v4,
+  without an alias. This decision authorizes no registry changes.
+- Rationale: the [readback](evidence/15-registry-status-2026-11-29.md) establishes
+  the Extra Trees version and the current aliases. The approved Sprint 2
+  selection and the team's current alias pair are separate records.
+- Scope: the comparison table and reasons are complete. The elected pair's
+  exact registry artifact mapping and alias and rollback evidence remain
+  open, as does original early-Sprint-2 review timing. The Sprint 3 #23
+  assessment used the separately pinned v7.
 
 ## D25-01: Evaluation-mode retraining uses the protected reader and frozen validation
 
