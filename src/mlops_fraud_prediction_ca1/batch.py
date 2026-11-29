@@ -21,8 +21,11 @@ loaded, and running the command again is safe: it adds no rows and logs new runs
 """
 
 import argparse
+import hashlib
+import json
 import logging
 import os
+import shutil
 import sys
 import time
 import uuid
@@ -33,6 +36,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import mlflow
+import mlflow.artifacts
 import mlflow.sklearn
 import pandas as pd
 from mlflow import MlflowClient
@@ -133,6 +137,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+def warm_cache(argv: Sequence[str] | None = None) -> int:
+    """Save the training rows, the validation rows and the champion model on this computer.
+
+    A batch run then reads them from the saved copies, which are checked against the
+    database and the registry each time. Run it again whenever a batch run says it read
+    from the database, or on a new computer.
+    """
+    argparse.ArgumentParser(
+        description=(warm_cache.__doc__ or "").splitlines()[0]
+    ).parse_args(argv)
+    cache_dir = _training_cache_dir()
+    if cache_dir is None:
+        sys.stderr.write("TRAINING_CACHE_DIR is off, so there is nothing to save.\n")
+        return 1
+    try:
+        settings = load_settings()
+    except SettingError as exc:
+        sys.stderr.write(f"Configuration error: {exc}\n")
+        return 1
+    sys.stdout.reconfigure(errors="replace")
+    engine = create_db_engine(settings)
+    try:
+        rows, _ = read_training_snapshot(engine, cache_dir=cache_dir)
+        sys.stdout.write(f"Training rows from the {rows.attrs['source']}\n")
+        _labelled_orders(engine, "validation")
+        _load_champion(settings)
+    except (SQLAlchemyError, MlflowException, ValueError) as error:
+        sys.stderr.write(f"Warm-up stopped: {error}\n")
+        return 1
+    finally:
+        engine.dispose()
+    sys.stdout.write(f"Saved copies are in {cache_dir}\n")
+    return 0
+
+
 def _run(
     engine: Engine, settings: Settings, urls: tuple[str, str, str], etl_run_id: str
 ) -> None:
@@ -175,6 +214,7 @@ def _run(
             train_candidate=train,
             score_rows=score_labelled_rows,
             log=lambda message: sys.stdout.write(f"{message}\n"),
+            parallel=_is_remote(settings.mlflow_tracking_uri),
         )
         if report.exit_code:
             failed = ", ".join(sorted(report.failures))
@@ -220,13 +260,65 @@ def _count_rows(engine: Engine) -> dict[str, int]:
         }
 
 
+def _is_remote(tracking_uri: str) -> bool:
+    """Whether MLflow is a server over the network, where the candidates are trained at
+    the same time. A local store is not safe for that, and has no delay to hide."""
+    return tracking_uri.lower().startswith(("http://", "https://"))
+
+
 def _load_champion(settings: Settings) -> tuple[str, object]:
-    """Load `fraud-candidate@champion` and its source run ID from the configured server."""
+    """Load `fraud-candidate@champion` and its source run ID from the configured server.
+
+    The alias is always read from the server. A saved copy of the model is used only
+    when its version, source and run still match what the alias points at now, and
+    its files still match the digest saved with it. Otherwise the model is downloaded,
+    and the copy is replaced. A registered version never changes, so the copy cannot
+    go stale, and a problem with it only means a normal download.
+    """
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(settings.mlflow_experiment_name)
     version = MlflowClient().get_model_version_by_alias("fraud-candidate", "champion")
-    model = mlflow.sklearn.load_model(f"models:/fraud-candidate/{version.version}")
+    model, source = _champion_model(version, _training_cache_dir())
+    sys.stdout.write(f"Champion model from the {source}\n")
     return version.run_id or f"fraud-candidate-v{version.version}", model
+
+
+def _folder_digest(folder: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(folder).as_posix().encode("utf-8"))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _champion_model(version, cache_dir: Path | None) -> tuple[object, str]:
+    uri = f"models:/fraud-candidate/{version.version}"
+    if cache_dir is None:
+        return mlflow.sklearn.load_model(uri), "server"
+    folder = cache_dir / "champion"
+    key = {
+        "version": str(version.version),
+        "run_id": version.run_id,
+        "source": version.source,
+    }
+    try:
+        meta = json.loads((folder / "champion.json").read_text(encoding="utf-8"))
+        if meta["key"] == key and meta["sha256"] == _folder_digest(folder / "model"):
+            return mlflow.sklearn.load_model(str(folder / "model")), "local copy"
+    except Exception:  # noqa: BLE001, S110 - an unusable copy means a download
+        pass
+    try:
+        shutil.rmtree(folder, ignore_errors=True)
+        (folder / "model").mkdir(parents=True)
+        mlflow.artifacts.download_artifacts(
+            artifact_uri=uri, dst_path=str(folder / "model")
+        )
+        meta = {"key": key, "sha256": _folder_digest(folder / "model")}
+        (folder / "champion.json").write_text(json.dumps(meta), encoding="utf-8")
+        return mlflow.sklearn.load_model(str(folder / "model")), "server"
+    except Exception:  # noqa: BLE001 - the batch goes on without a saved copy
+        shutil.rmtree(folder, ignore_errors=True)
+        return mlflow.sklearn.load_model(uri), "server"
 
 
 def _labelled_orders(engine: Engine, purpose: str) -> pd.DataFrame:

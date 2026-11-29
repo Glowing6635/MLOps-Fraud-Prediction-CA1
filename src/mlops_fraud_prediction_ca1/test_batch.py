@@ -282,3 +282,100 @@ def test_a_failed_download_stops_the_run_at_its_stage(
     assert "Batch stopped: Downloading customers_b1.csv failed with HTTP 404" in (
         output.err
     )
+
+
+def test_the_champion_is_saved_locally_and_used_while_the_alias_is_unchanged(
+    mlflow_settings, tmp_path, monkeypatch, capsys
+):
+    run_id = _register_champion(mlflow_settings.mlflow_tracking_uri)
+    monkeypatch.setenv("TRAINING_CACHE_DIR", str(tmp_path))
+
+    first_id, first = batch._load_champion(mlflow_settings)
+    assert first_id == run_id
+    assert "Champion model from the server" in capsys.readouterr().out
+    assert (tmp_path / "champion" / "champion.json").exists()
+
+    def no_download(*args, **kwargs):
+        pytest.fail("downloaded the model again")
+
+    load_model = mlflow.sklearn.load_model
+
+    def only_local(uri, *args, **kwargs):
+        assert not str(uri).startswith("models:/"), "loaded from the server"
+        return load_model(uri, *args, **kwargs)
+
+    monkeypatch.setattr(mlflow.artifacts, "download_artifacts", no_download)
+    monkeypatch.setattr(mlflow.sklearn, "load_model", only_local)
+    second_id, second = batch._load_champion(mlflow_settings)
+    assert second_id == run_id
+    assert "Champion model from the local copy" in capsys.readouterr().out
+    rows = pd.DataFrame({name: [1.0, 2.0] for name in ORDER_FEATURE_COLUMNS})
+    assert list(first.predict_proba(rows)[:, 1]) == list(
+        second.predict_proba(rows)[:, 1]
+    )
+
+
+def test_a_changed_champion_copy_is_replaced_from_the_server(
+    mlflow_settings, tmp_path, monkeypatch, capsys
+):
+    _register_champion(mlflow_settings.mlflow_tracking_uri)
+    monkeypatch.setenv("TRAINING_CACHE_DIR", str(tmp_path))
+    batch._load_champion(mlflow_settings)
+    capsys.readouterr()
+    saved = next((tmp_path / "champion" / "model").rglob("MLmodel"))
+    saved.write_text(
+        saved.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8"
+    )
+
+    batch._load_champion(mlflow_settings)
+    assert "Champion model from the server" in capsys.readouterr().out
+    batch._load_champion(mlflow_settings)
+    assert "Champion model from the local copy" in capsys.readouterr().out
+
+
+def test_warm_cache_saves_the_rows_and_the_champion_and_says_where(
+    monkeypatch, tmp_path, capsys
+):
+    from types import SimpleNamespace
+
+    calls = []
+    rows = pd.DataFrame()
+    rows.attrs["source"] = "database"
+    monkeypatch.setenv("TRAINING_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(batch, "load_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(
+        batch, "create_db_engine", lambda s: SimpleNamespace(dispose=lambda: None)
+    )
+
+    def training(engine, cache_dir):
+        calls.append(("train", cache_dir))
+        return rows, {}
+
+    monkeypatch.setattr(batch, "read_training_snapshot", training)
+    monkeypatch.setattr(batch, "_labelled_orders", lambda e, p: calls.append(p))
+    monkeypatch.setattr(batch, "_load_champion", lambda s: calls.append("champion"))
+
+    assert batch.warm_cache([]) == 0
+    assert calls == [("train", tmp_path), "validation", "champion"]
+    assert "Training rows from the database" in capsys.readouterr().out
+
+
+def test_warm_cache_refuses_when_saved_copies_are_off(monkeypatch, capsys):
+    monkeypatch.setenv("TRAINING_CACHE_DIR", "off")
+    monkeypatch.setattr(batch, "load_settings", lambda: pytest.fail("read config"))
+    assert batch.warm_cache([]) == 1
+    assert "nothing to save" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("uri", "remote"),
+    [
+        ("http://mlflow.example.test", True),
+        ("HTTPS://mlflow.example.test/", True),
+        ("sqlite:///mlflow.db", False),
+        ("file:///tmp/mlruns", False),
+        ("./mlruns", False),
+    ],
+)
+def test_candidates_are_trained_at_the_same_time_only_against_a_server(uri, remote):
+    assert batch._is_remote(uri) is remote

@@ -111,6 +111,7 @@ def retrain(
     train_candidate: Callable,
     score_rows: Callable,
     log: Callable[[str], None],
+    parallel: bool = False,
 ) -> RetrainReport:
     validate_manifest(inputs.models, inputs.engineers)
     validation, split = split_orders(inputs.validation_rows, purpose="validation")
@@ -207,16 +208,20 @@ def retrain(
         except Exception as error:  # noqa: BLE001 - isolate each candidate failure
             return None, f"{type(error).__name__}: {error}"
 
-    # Each candidate mostly waits on MLflow, so they run at the same time. MLflow keeps
-    # the active run per thread, and the results are collected in manifest order.
-    with ThreadPoolExecutor(len(inputs.models)) as pool:
-        outcomes = list(pool.map(run_candidate, inputs.models))
-    # A candidate that failed while the others ran gets one more try on its own, since
-    # a clash over a shared resource looks like a failure but is not one.
-    outcomes = [
-        (result, error) if error is None else run_candidate(spec)
-        for spec, (result, error) in zip(inputs.models, outcomes, strict=True)
-    ]
+    if parallel:
+        # Each candidate mostly waits on a distant MLflow server, so they run at the
+        # same time. MLflow keeps the active run per thread, and the results are
+        # collected in manifest order.
+        with ThreadPoolExecutor(len(inputs.models)) as pool:
+            outcomes = list(pool.map(run_candidate, inputs.models))
+        # A candidate that failed while the others ran gets one more try on its own,
+        # since a clash over a shared resource looks like a failure but is not one.
+        outcomes = [
+            (result, error) if error is None else run_candidate(spec)
+            for spec, (result, error) in zip(inputs.models, outcomes, strict=True)
+        ]
+    else:
+        outcomes = [run_candidate(spec) for spec in inputs.models]
     for spec, (result, error) in zip(inputs.models, outcomes, strict=True):
         if error is None:
             report.results[spec.name] = result
@@ -230,7 +235,15 @@ def retrain(
 
 
 def run_evaluation_mode(
-    engine, inputs, *, batch_id, train_candidate, score_rows, etl_run_id=None, log=print
+    engine,
+    inputs,
+    *,
+    batch_id,
+    train_candidate,
+    score_rows,
+    etl_run_id=None,
+    log=print,
+    parallel=False,
 ) -> RetrainReport:
     """Read the #154 training snapshot once and share it across all candidates."""
     return retrain(
@@ -241,6 +254,7 @@ def run_evaluation_mode(
         train_candidate=train_candidate,
         score_rows=score_rows,
         log=log,
+        parallel=parallel,
     )
 
 
