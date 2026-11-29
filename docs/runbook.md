@@ -275,4 +275,7 @@ Run this once during a rehearsal, and again 30 minutes before the stakeholder de
 
    It passes only when it prints `password_hits: 0 0`. Delete the captured log files after recording the pass, and never commit files under `output/`.
 
+7. **The saved copies are filled and used.** Run `uv run warm-cache` with the demo `.env`. It prints `from the local copy` for the training rows, the validation rows and the champion, and it passes when a second run prints that too. The first run on a laptop, or after anything changes a training row, prints `from the database` and takes one to four minutes. Keep `output/training-cache/` and never delete it.
+8. **A timed run stays inside the limit on the demo network.** Set `TRAINING_CACHE_DIR` to a folder of its own, such as `output/training-cache-rehearsal`. The demo's folder holds one copy for each window, so a rehearsal on the `rehearsal` database would replace the copies from `fraud` and the demo would run cold. Then run `uv run warm-cache` once and `uv run run-batch` with a rehearsal batch, and record the stage times and the network's name in [the failure log](failure-log.md). It passes when the total is under 180 seconds.
+
 Never open, download or test the first real batch's URLs before the demo, in this checklist or anywhere else. The first thing to read them is `uv run run-batch` at the demo.
