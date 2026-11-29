@@ -32,10 +32,12 @@ loaded these batches during the rehearsal. See the observed counts under AC3.
 
 ## Rebuilding the rehearsal environment (reset command)
 
-`uv run rehearsal-reset --data-dir data` drops the rehearsal database's four
-tables, recreates them (`rds_schema.create_tables`), loads the three base CSV files
-with the #20 loader and marks the runs in the rehearsal MLflow experiment as deleted (MLflow `delete_run` only
-hides them: their files stay in the artifact bucket until the MLflow server's garbage collection).
+`uv run rehearsal-reset --data-dir data` drops `review_queue` if present
+before dropping its parent tables, `orders` and `batches`. It rebuilds the
+rehearsal schema with `rds_schema.create_tables`, loads the three base CSV
+files with the #20 loader and marks the runs in the rehearsal MLflow experiment
+as deleted. Their files stay in the artifact bucket until the MLflow server's
+garbage collection.
 
 - **Selection:** Set `DB_NAME`, `MLFLOW_TRACKING_URI` and
   `MLFLOW_EXPERIMENT_NAME` in the environment or your git-ignored `.env`
@@ -58,7 +60,15 @@ hides them: their files stay in the artifact bucket until the MLflow server's ga
 
 `scripts/rehearsal-live.sh run` uses the authorized sandbox settings, the
 three base CSVs under `data/`, and the AWS CLI, Bash, curl and uv. Run it
-from the repository root. Use a dedicated, unused `rehearsal-…` bucket name.
+from the repository root. Both `run` and `cleanup` require `SG_ID` and
+`BUCKET` in the environment. Set them to the authorized rehearsal RDS security
+group ID and a dedicated, unused `rehearsal-…` bucket name. Replace the example
+values before running the command.
+
+```bash
+SG_ID=sg-0123456789abcdef0 BUCKET=rehearsal-example scripts/rehearsal-live.sh run
+```
+
 Run one operator session at a time against the selected schema and bucket.
 
 The script preflights both effective #2 target names and requires the bucket
@@ -72,8 +82,14 @@ prints the signed links.
 On success the bucket, objects and schema stay available. The requested
 `PRESIGN_EXPIRES` TTL defaults to 3600 seconds and starts at signing.
 The signing credentials can expire sooner. Consume the links in the same
-sandbox session, then run the printed `BUCKET=… scripts/rehearsal-live.sh cleanup`
-command. Default cleanup removes objects under `rehearsal/` only and deletes
+sandbox session, then use the printed cleanup command with the same security
+group and bucket. With the example values above, it would read:
+
+```bash
+SG_ID=sg-0123456789abcdef0 BUCKET=rehearsal-example scripts/rehearsal-live.sh cleanup
+```
+
+Default cleanup removes objects under `rehearsal/` only and deletes
 the tagged bucket if empty. An absent bucket, absent tag set or different
 owner tag is a successful skip. Other lookup errors stop bucket deletion.
 
@@ -143,7 +159,7 @@ The candidate integrates draft #160 on dev after #186. All four PBI #24 checklis
   It rejected 444 labels with no matching order and two with no matching
   customer. It deleted zero MLflow runs. The source for receipt 5 is
   `8f09a4802b23667eb3ac0ee051e9a1ec04252b54:docs/evidence/24-live-evidence.md`.
-  Its file SHA-256 matched the recovered coordinator receipt.
+  Its file SHA-256 matched the recovered receipt.
 - **AC2 cleanup follow-up.** The later 26 November cleanup rebuild lost its
   MySQL connection, and the subsequent AWS cleanup calls failed after session
   credentials expired. On 27 November the follow-up rebuild exited 0 with
