@@ -211,7 +211,7 @@ Demo-day start time: **at least 30 minutes before the demo** (slowest measured c
 
 ## Reaching RDS from each laptop
 
-Each laptop runs `uv run restart-drill` once on the demo-site network and once on the backup hotspot, after adding that network's port 3306 rule (see "Demo day").
+Each laptop runs `uv run restart-drill` once on the demo-site network and once on the backup hotspot, after adding that network's port 3306 rule (see "Demo day"). To fill a cell, write the date, the network's name and the MLflow run ID that estart-drill prints, so the result can be checked later.
 
 | Laptop | Demo-site network | Backup hotspot |
 | --- | --- | --- |
