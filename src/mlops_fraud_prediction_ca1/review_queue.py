@@ -34,17 +34,16 @@ from mlflow.exceptions import MlflowException
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from .champion import CHAMPION
 from .config import SettingError, create_db_engine, load_settings
 from .customer_history import HISTORY_COLUMNS, customer_history_features
 from .splitting import sql_date_predicate
 from .top_k import K, select_top_k
 from .training import order_features
 
-# TODO(#15): import the alias from champion.py (its CHAMPION) once the champion pull
-# request (#171) reaches this branch. The model name stays here: champion.py takes it
-# as the --register argument.
+# The model name stays here: champion.py takes it as the --register argument.
 CHAMPION_MODEL = "fraud-candidate"
-CHAMPION_ALIAS = "champion"
+CHAMPION_ALIAS = CHAMPION
 
 # `order_date` alone is the holdout predicate's column, and only `orders` has one.
 _ORDERS = """

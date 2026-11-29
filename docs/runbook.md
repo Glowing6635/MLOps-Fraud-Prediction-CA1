@@ -10,7 +10,7 @@ Every service uses only the sandbox's own `LabRole` and `LabInstanceProfile`. No
 | --- | --- |
 | Sandbox account hosting RDS, MLflow and S3 | Richard Go's AWS Academy sandbox, region `us-east-1` |
 | Who can start it | Richard Go only |
-| Demo machine | Richard Go's second computer, which he has tested with the services |
+| Demo machine | Richard Go's second computer, whose checks are in the table under "Reaching RDS from each laptop" below |
 | Demo-site network | `SPStudent` |
 | Backup hotspot | Richard Go's phone hotspot, `Samsung Galaxy Note20 Ultra` |
 
@@ -18,7 +18,7 @@ Only Richard can start the sandbox, so he is a single point of failure on demo d
 
 1. Create RDS by the "RDS database" steps below, which take about 10 minutes.
 2. Load the three base files with `uv run load-batch`, which takes about 11 minutes.
-3. Deploy MLflow with his deploy script from #26. That script is in his draft pull request #158, which isn't merged yet.
+3. Deploy MLflow with his deploy script from #26. That script is in the repository, added by pull request #158.
 
 Logged runs and registered models don't carry over to his sandbox unless they're exported from Richard's first.
 
@@ -110,7 +110,7 @@ The command first prints the target database host, database name and MLflow expe
 
 It ends with the total time against the 180-second limit. That total starts after the settings are read, so it leaves out start-up. A failed stage prints `failed after` with its time against its budget, the total follows, and the command exits with status 1. A failure before the load ends leaves the database as it was. Running the command again for a loaded batch adds no rows and logs new runs.
 
-To time a run as the three-minute check (#27) asks, rebuild the rehearsal database with #24's reset command (pull request #160 until it merges), point `.env` at it, and time the whole command in PowerShell. The exit status it prints last must be 0:
+To time a run as the three-minute check (#27) asks, rebuild the rehearsal database with #24's reset command (added by pull request #188), point `.env` at it, and time the whole command in PowerShell. The exit status it prints last must be 0:
 
 ```powershell
 Measure-Command { uv run run-batch $env:CUSTOMERS_URL $env:ORDERS_URL $env:LABELS_URL | Out-Default }; $LASTEXITCODE
@@ -260,7 +260,7 @@ Run this once during a rehearsal, and again 30 minutes before the stakeholder de
    uv run python -c "import os, mlflow; os.environ.setdefault('MLFLOW_HTTP_REQUEST_MAX_RETRIES', '2'); os.environ.setdefault('MLFLOW_HTTP_REQUEST_TIMEOUT', '10'); from mlops_fraud_prediction_ca1.config import load_settings; s = load_settings(); print(s.db_host, s.db_name, s.db_user, s.mlflow_tracking_uri, s.mlflow_experiment_name); mlflow.set_tracking_uri(s.mlflow_tracking_uri); print(mlflow.get_experiment_by_name(s.mlflow_experiment_name).experiment_id)"
    ```
 
-   In a rehearsal, the database is `rehearsal` and the experiment's name starts with `rehearsal`, as #24's reset command requires in pull request #160. At the demo, they are `fraud` and `fraud-prediction`. The host is `fraud-db`'s endpoint on both. The laptop that runs `uv run run-batch` uses a `<name>_writer` user, since a `<name>_reader` user can't load rows. An error with `error code 401` or `You are not authenticated` means a wrong MLflow login, and `'NoneType' object has no attribute 'experiment_id'` means the experiment doesn't exist.
+   In a rehearsal, the database is `rehearsal` and the experiment's name starts with `rehearsal`, as #24's reset command requires (pull request #188). At the demo, they are `fraud` and `fraud-prediction`. The host is `fraud-db`'s endpoint on both. The laptop that runs `uv run run-batch` uses a `<name>_writer` user, since a `<name>_reader` user can't load rows. An error with `error code 401` or `You are not authenticated` means a wrong MLflow login, and `'NoneType' object has no attribute 'experiment_id'` means the experiment doesn't exist.
 6. **No secret reaches rehearsal logs or MLflow records.** During one rehearsal, tee `uv run run-batch` output into `output/rehearsal-pipeline.log` and save exported Prefect flow-run logs to `output/rehearsal-prefect.log`, then check both files and all MLflow runs in the rehearsal experiment without printing secret values:
 
    ```powershell
