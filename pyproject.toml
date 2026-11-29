@@ -32,6 +32,7 @@ restart-drill = "mlops_fraud_prediction_ca1.restart_drill:main"
 retrain-batch = "mlops_fraud_prediction_ca1.retrain:main"
 rehearsal-reset = "mlops_fraud_prediction_ca1.rehearsal_reset:main"
 rule-report = "mlops_fraud_prediction_ca1.rule_report:main"
+impact-report = "mlops_fraud_prediction_ca1.impact_report:main"
 champion-scores = "mlops_fraud_prediction_ca1.champion_scores:main"
 final-test = "mlops_fraud_prediction_ca1.final_test:main"
 
