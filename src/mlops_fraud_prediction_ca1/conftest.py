@@ -19,6 +19,12 @@ from mlops_fraud_prediction_ca1.batch_files import REQUIRED_COLUMNS
 from mlops_fraud_prediction_ca1.rds_schema import create_tables
 
 
+@pytest.fixture(autouse=True)
+def no_training_cache(monkeypatch):
+    # A test must never read or overwrite the training rows kept under output/.
+    monkeypatch.setenv("TRAINING_CACHE_DIR", "off")
+
+
 @pytest.fixture
 def database():
     server = os.environ.get("TEST_MYSQL_URL")

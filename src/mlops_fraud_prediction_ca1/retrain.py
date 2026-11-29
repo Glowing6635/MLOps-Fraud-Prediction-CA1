@@ -8,6 +8,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from importlib import import_module
 
@@ -116,6 +117,12 @@ def validate_manifest(models: Sequence[ModelSpec], engineers: Sequence[str]) -> 
         )
 
 
+def champion_needs_history(champion_model: object) -> bool:
+    """Whether scoring the champion needs the training rows, as its history features do."""
+    features = set(getattr(champion_model, "feature_names_in_", ()))
+    return bool(features & set(HISTORY_COLUMNS))
+
+
 def retrain(
     inputs: EvaluationInputs | PreparedRelease,
     *,
@@ -125,6 +132,8 @@ def retrain(
     train_candidate: Callable,
     score_rows: Callable,
     log: Callable[[str], None],
+    parallel: bool = False,
+    champion_report=None,
 ) -> RetrainReport:
     """Fit candidates and score the frozen validation window in the prepared mode."""
     release = isinstance(inputs, PreparedRelease)
@@ -173,16 +182,18 @@ def retrain(
     validation_hash = hashlib.sha256(
         validation.to_csv(index=False).encode()
     ).hexdigest()
-    champion_features = set(getattr(inputs.champion_model, "feature_names_in_", ()))
     history_kwargs = {"history_from_training_only": True} if release else {}
-    champion_history = (
-        {"history_rows": train_rows, **history_kwargs}
-        if champion_features & set(HISTORY_COLUMNS)
-        else {}
-    )
-    champion = score_rows(
-        inputs.champion_model, validation, k=inputs.k, **champion_history
-    )
+    if champion_report is not None and not release:
+        champion = champion_report
+    else:
+        champion_history = (
+            {"history_rows": train_rows, **history_kwargs}
+            if champion_needs_history(inputs.champion_model)
+            else {}
+        )
+        champion = score_rows(
+            inputs.champion_model, validation, k=inputs.k, **champion_history
+        )
     champion_caught = champion.at_k.fraud_caught
     champion_ap = champion.average_precision
     if champion_ap is None:
@@ -208,11 +219,11 @@ def retrain(
     if release:
         mode_tags["final_test_run_id"] = final_test_run_id
 
-    for spec in inputs.models:
+    def run_candidate(spec: ModelSpec) -> tuple[dict | None, str | None]:
         name = f"{spec.name}-{batch_id}-{etl_run_id}"
         try:
             estimator = spec.build().set_params(**spec.params)
-            extra_train_kwargs = {}
+            extra_train_kwargs = {"upload_together": True} if parallel else {}
             if spec.history:
                 extra_train_kwargs.update(history=True, **history_kwargs)
             if spec.country_input:
@@ -241,17 +252,37 @@ def retrain(
                 },
                 **extra_train_kwargs,
             )
-            report.results[spec.name] = {
+            return {
                 **comparison(result),
                 "fraud_caught_at_k": result.report.at_k.fraud_caught,
                 "average_precision": result.report.average_precision,
                 "fit_seconds": result.fit_seconds,
                 "mlflow_run_id": run_id,
                 "scores_out_of_sample": not release,
-            }
+            }, None
         except Exception as error:  # noqa: BLE001 - isolate each candidate failure
-            report.failures[spec.name] = f"{type(error).__name__}: {error}"
-            log(f"FAILED {name}: {report.failures[spec.name]}")
+            return None, f"{type(error).__name__}: {error}"
+
+    if parallel:
+        # Each candidate mostly waits on a distant MLflow server, so they run at the
+        # same time. MLflow keeps the active run per thread, and the results are
+        # collected in manifest order.
+        with ThreadPoolExecutor(len(inputs.models)) as pool:
+            outcomes = list(pool.map(run_candidate, inputs.models))
+        # A candidate that failed while the others ran gets one more try on its own,
+        # since a clash over a shared resource looks like a failure but is not one.
+        outcomes = [
+            (result, error) if error is None else run_candidate(spec)
+            for spec, (result, error) in zip(inputs.models, outcomes, strict=True)
+        ]
+    else:
+        outcomes = [run_candidate(spec) for spec in inputs.models]
+    for spec, (result, error) in zip(inputs.models, outcomes, strict=True):
+        if error is None:
+            report.results[spec.name] = result
+        else:
+            report.failures[spec.name] = error
+            log(f"FAILED {spec.name}-{batch_id}-{etl_run_id}: {error}")
     log(
         f"Train and log: {time.perf_counter() - started:.2f}s / {TRAIN_AND_LOG_SECONDS}s"
     )
@@ -285,7 +316,15 @@ def _release_validation_overlap(rows: pd.DataFrame, validation: pd.DataFrame) ->
 
 
 def run_evaluation_mode(
-    engine, inputs, *, batch_id, train_candidate, score_rows, etl_run_id=None, log=print
+    engine,
+    inputs,
+    *,
+    batch_id,
+    train_candidate,
+    score_rows,
+    etl_run_id=None,
+    log=print,
+    parallel=False,
 ) -> RetrainReport:
     """Read the #154 training snapshot once and share it across all candidates."""
     return retrain(
@@ -296,6 +335,7 @@ def run_evaluation_mode(
         train_candidate=train_candidate,
         score_rows=score_rows,
         log=log,
+        parallel=parallel,
     )
 
 

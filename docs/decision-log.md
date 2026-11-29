@@ -35,7 +35,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Champion selection, v2 features, and registry moves | D15-01 to D15-07, D22-01, D22-03, D22-04 |
-| Per-batch retraining, deployment settings, and stage budget | D25-01, D25-02, D26-01, D27-01, D27-02 |
+| Per-batch retraining, deployment settings, and stage budget | D25-01, D25-02, D26-01, D27-01, D27-02, D27-03, D27-04, D27-05, D27-06, D27-07 |
 | Final test-window evaluation | D23-01, D23-02 |
 
 ## Handover check
@@ -478,7 +478,7 @@ Use these initial targets when choosing the candidate list and instrumenting the
 | --- | ---: | --- |
 | Fetch and validate | 25 | Download and validate all three inputs. |
 | Clean and load | 30 | Clean the batch, capture starting counts and commit the database writes. |
-| Read training data | 15 | Read the eligible rows from RDS once for all candidates. |
+| Read training data | 15 | Read the eligible rows from RDS once for all candidates, and from D27-06 on, load and score the champion beside the check. |
 | Train and log | 85 | Fit the full candidate list, evaluate it as required and finish MLflow logging, including artifact uploads. |
 | Report | 15 | Obtain final counts and print the batch summary and filtered MLflow URL. |
 
@@ -522,6 +522,45 @@ not met.
 - Reason: an equal row count does not show a changed label, value or date, and InnoDB cannot share one read view across connections, so a true snapshot needs a serial read. In one-off timings on 29 Nov, from a laptop outside us-east-1, one connection took 43 to 156 s for the training window and eight took 21 to 35 s, against a budget of 180 s for the whole run (D27-01). Those timings are not recorded elsewhere in this repository. Checking the checksum of the rows each reader actually returned, and not only the database before and after, also catches a reader that sees a value changed for a moment. It needs no second scan, and the first summary runs beside the readers.
 - Limit: it is a check, not a lock, and the checksum is a 32-bit hash per row, so a change that leaves the sum equal would not show, which is very unlikely. A table lock held while the readers run would remove that gap, but needs `LOCK TABLES` on the writer logins, which the team has not granted.
 - Rejected: reading the rows on one connection in one transaction, which SpiralSky first proposed as the simplest exact fix. It is exact, but it would take the training read back to one connection's speed. A second summary taken after the read, which an earlier version used, was dropped since the returned checksums make it unnecessary.
+
+## D27-03: Local copies of the training rows, the validation rows and the champion, used only when the database and the registry still match them
+
+- Recorded: 2026-11-29. Owner: Glowing6635. Requirements from SpiralSky. Affected PBIs: #27. Status: on its own branch, adopted only if a cold and a warm timed run on the same machine and network show it helps.
+- Decision: `run-batch` keeps the rows of its last full read of the training window in `output/training-cache/`, which git ignores, and each row has the checksum the database worked out for it, as in D27-02. On the next run it takes the snapshot summary first. It only uses the copy when the window, the columns and the summary are the same, the file matches the digest saved with it, and the saved rows still add up to the summary. Then no training row is downloaded. If the copy is missing, old, unreadable or damaged, the batch reads the rows again and saves a new copy. `TRAINING_CACHE_DIR` names another folder, or `off` to read every row each time, and the tests always run with it off.
+- The same check and copy cover the validation window, which is frozen too under D6-01, in a second file beside the training copy. A new batch whose rows fall in that window changes its summary, so the copy is read again.
+- The registered champion model is kept in the same folder. The alias is always read from the server, and the copy is only used when its version, source and run match what the alias points at now and its files match the digest saved with it. A registered version never changes, so the copy can't go stale, and a problem with it just means a normal download. The batch prints whether the champion came from the server or the local copy.
+- `uv run warm-cache` fills all of these before a batch and prints where each one came from. A new laptop or an emptied folder then doesn't need a slow first batch. Run it again whenever a batch says it read from the database.
+- Reason: the training window is frozen under D6-01, so almost every run reads the same 721,353 rows. On a slow route to us-east-1 that read took 35.6 to 208.6 s against a 15 s budget, and a cold read took 96.5 to 151.9 s in the timed runs on 29 Nov. The summary is one aggregate query, which took 21 to 31 s. Loading the champion took 13 s for 11 requests, since each request to the team server took 0.5 to 1.2 s from this laptop.
+- Limit: the copy is checked against the database, not against tampering. Anyone who can write to the folder could change a value and its saved checksum, and the row copies are pickles, which run code when they load, so the folder must stay local and private. A batch whose rows fall inside the training window changes its summary, and D27-07 then adds just those rows to the copy. The copy also can't help the train and log stage, which took 87 to 176.5 s on the slow route.
+- Tried and not adopted: more reader connections. Reading the training window took 131.7 s with 8 connections, 147.2 s with 16 and 71.4 s with 32 on the same evening. The numbers are too uneven to rely on, and the instance allows only 61 connections, with 17 already in use, so 32 readers could starve the other engineers' work. The reader count stays at 8.
+
+## D27-04: The candidates are trained and logged at the same time when MLflow is a server
+
+- Recorded: 2026-11-29. Owner: Glowing6635. Affected PBIs: #27. Status: on the training cache branch with D27-03.
+- Decision: when MLflow is a server over the network, `retrain` trains and logs the manifest's candidates at the same time, one thread each, and collects their results in manifest order. A local store trains them one after another. MLflow keeps the active run for each thread. A candidate that fails while the others run gets one more try on its own, so a clash over a shared resource doesn't fail the batch. A failure still doesn't stop the other candidates.
+- Reason: in the timed runs on 29 Nov each candidate took 27 to 35 s from start to end, and fitting was only 3.5 to 8.0 s of that, since the rest was MLflow calls over a slow route. Running them at the same time brought the stage down from 124 to 132 s to 87 to 100 s.
+- Limit: for a server, D27-05 now replaces the `log_model` call these threads made. The cold audit found that two `log_model` calls at once can fail on a local file store, so a local store runs them one after another. The parallel path has only been timed against the team server, where it finished every time in three timed runs. A failed first try can also leave a failed run with the same `etl_run_id`, so the run count for that batch can then be higher than the number of candidates.
+
+## D27-05: A run's files and values are sent to the team server at the same time
+
+- Recorded: 2026-11-30. Owner: Glowing6635. Affected PBIs: #27. Status: on the training cache branch after D27-04.
+- Decision: when MLflow is a server over the network, `train` sends a candidate's parameters and tags in one request, uploads every file of the diagnostics and of the saved model at the same time, and sends the metrics and the diagnostics tags in one last request. The model is saved as the run's `model/` folder, so `runs:/<run id>/model` still loads it, but the run has no separate logged model object. A local store logs the way it did before.
+- Reason: the trace of a batch on 29 Nov showed 71 requests to the team server, and each took 0.5 to 1.2 s from this laptop. A candidate's run made about 35 of them one after another, and now it makes about 5 rounds. A slower network makes every request cost more, so fewer rounds help more there.
+- Limit: one connection uploaded the 1 MB boosted-trees model at about 0.6 Mbit/s, so that one file can still take about 14 s. Batch candidates are not registered, so nothing else needs the logged model object, but the MLflow models page no longer lists them.
+
+## D27-06: The champion is scored while the training window is checked, and the model file is compressed before upload
+
+- Recorded: 2026-11-30. Owner: Glowing6635. Affected PBIs: #27. Status: on the training cache branch after D27-05.
+- Decision: when the champion has no history features, `run-batch` loads it and scores it on the validation rows while the training window is still being checked, and `retrain` takes that score instead of scoring again. A champion with history features is still scored once the training rows have arrived. For a server, each `.skops` file in a run's model folder is also rewritten with its entries compressed before the upload, which `skops.io.load` reads the same way. If the rewrite fails, the original file is uploaded.
+- Reason: in the warm timed run on 30 Nov the champion took 13.6 s to load and score before any candidate started, while the training check took 21.5 s with nothing else running. skops stores its entries uncompressed, and the registered v7 file of 1,050,407 bytes came to 265,491 bytes. Uploading that one file took 14.3 s on its own.
+- Limit: the logged `model_size_bytes` is still the size before compression, so the size limit stays comparable with earlier runs.
+
+## D27-07: A saved copy is topped up with the rows of new batches
+
+- Recorded: 2026-11-30. Owner: Glowing6635. Affected PBIs: #27, #29. Status: on the training cache branch after D27-06.
+- Decision: when a saved copy no longer matches the snapshot summary, the read tries to top it up before it reads everything again. It reads the window's rows from batches that the saved rows have none of, adds them, and uses the result only if the combined row count, fraud count and checksum equal the snapshot's. Otherwise it reads the whole window as before. Either way the result is saved as the new copy. A run prints `from the local copy and new rows` when it topped the copy up.
+- Reason: a new batch with orders inside the training window changes the database, so the saved copy stops matching and the first run on that batch would read the whole window again. On 30 Nov that read took between 77 and 209 s on the home network, and `warm-cache` took 289.9 s on the phone hotspot when the rehearsal database held rows that the copy lacked. The tutor's batch might do the same, and the run would go over 180 s. With this change, a new batch of 120 orders inside the training window took 112.5 s on the phone hotspot, and the read took 44.8 s.
+- Limit: this only helps when new batches were added. A label that arrives later for an order in a batch that is already saved, an edited value or a deleted row gives different totals, so the whole window is read again, which is the safe result. The check is the same sum of 32-bit row checksums as in D27-02, so it has the same small chance of missing a change that leaves the sum equal.
 
 ## D26-01 — Apply and verify the deployment settings before rollout
 

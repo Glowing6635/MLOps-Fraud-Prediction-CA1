@@ -64,6 +64,7 @@ from mlops_fraud_prediction_ca1.diagnostics import (
     build_diagnostics,
     log_diagnostics,
 )
+from mlops_fraud_prediction_ca1.fast_logging import log_run_together
 from mlops_fraud_prediction_ca1.feature_pipeline import FEATURE_GROUPS, build_pipeline
 from mlops_fraud_prediction_ca1.leakage import (
     ASSUMED_LABEL_DELAY_DAYS,
@@ -450,6 +451,7 @@ def train(
     history_from_training_only: bool = False,
     country_input: bool = False,
     recency_half_life_days: float | None = None,
+    upload_together: bool = False,
 ) -> tuple[str, FitResult]:
     """Run `fit_and_score` and log the run to MLflow; return the run ID and the result.
 
@@ -540,6 +542,39 @@ def train(
         "skops_trusted_types": trusted,
         "pip_requirements": _model_pip_requirements(),
     }
+    run_tags = {
+        **(tags or {}),
+        "git_commit": _git("rev-parse", "HEAD"),
+        "git_dirty": dirty,
+        # CI runners and new laptops often have no git identity.
+        "author": _git("config", "--default", "unknown", "user.name"),
+    }
+    if upload_together:
+        run_metrics: dict[str, float] = {}
+
+        def save_model(target: Path) -> None:
+            mlflow.sklearn.save_model(result.model, target, **save_options)
+            size = sum(
+                path.stat().st_size for path in target.rglob("*") if path.is_file()
+            )
+            if max_model_size_bytes is not None:
+                _check_model_size(size, max_model_size_bytes)
+            metrics["model_size_bytes"] = size
+            # An undefined ratio (no order selected, or no fraud) is left out.
+            run_metrics.update(
+                {name: value for name, value in metrics.items() if value is not None}
+            )
+
+        with mlflow.start_run(nested=True) as run:
+            log_run_together(
+                run,
+                params=params,
+                tags=run_tags,
+                metrics=run_metrics,
+                diagnostics=result.diagnostics,
+                save_model=save_model,
+            )
+        return run.info.run_id, result
     with ExitStack() as staging:
         package = Path(staging.enter_context(tempfile.TemporaryDirectory()), "model")
         metadata = Model()
@@ -558,15 +593,7 @@ def train(
 
         with mlflow.start_run(nested=True) as run:
             mlflow.log_params(params)
-            mlflow.set_tags(
-                {
-                    **(tags or {}),
-                    "git_commit": _git("rev-parse", "HEAD"),
-                    "git_dirty": dirty,
-                    # CI runners and new laptops often have no git identity.
-                    "author": _git("config", "--default", "unknown", "user.name"),
-                }
-            )
+            mlflow.set_tags(run_tags)
             model_id = None
             if max_model_size_bytes is None:
                 size = payload_size + manifest.stat().st_size
