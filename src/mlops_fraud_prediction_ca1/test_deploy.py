@@ -84,7 +84,7 @@ case "$1" in
         ;;
     *) exit 99 ;;
 esac""",
-        "curl": """[[ "$*" == "-fsS http://$FIXTURE_CNAME.$AWS_DEFAULT_REGION.elasticbeanstalk.com/health" ]]
+        "curl": """[[ "$*" == "-fsS --retry 30 --retry-delay 10 --retry-all-errors http://$FIXTURE_CNAME.$AWS_DEFAULT_REGION.elasticbeanstalk.com/health" ]]
 echo OK""",
     }
     bin_dir = tmp_path / "bin"
