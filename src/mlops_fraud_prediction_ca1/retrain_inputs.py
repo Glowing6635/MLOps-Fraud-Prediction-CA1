@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 
@@ -79,8 +80,11 @@ def _validation_export(path: Path, expected_sha256: str) -> pd.DataFrame:
     return rows
 
 
-def build_inputs() -> EvaluationInputs:
-    """Bind the assessed roster to the frozen #6 cohort and exact #15 registry version."""
+def build_inputs(load_champion: Callable | None = None) -> EvaluationInputs:
+    """Bind the assessed roster to the frozen #6 cohort and exact #15 registry version.
+
+    `load_champion` takes the registry's model version and returns the fitted model; the
+    default downloads it."""
     validation_csv, digest, model_name, model_version, run_id = map(
         _required_setting, _PIN_SETTINGS
     )
@@ -112,7 +116,11 @@ def build_inputs() -> EvaluationInputs:
     current = client.get_model_version_by_alias(model_name, "champion")
     if str(current.version) != model_version or current.run_id != run_id:
         raise ValueError("Pinned champion does not match the current champion alias.")
-    champion = mlflow.sklearn.load_model(f"models:/{model_name}/{model_version}")
+    champion = (
+        load_champion(version)
+        if load_champion
+        else mlflow.sklearn.load_model(f"models:/{model_name}/{model_version}")
+    )
     check_is_fitted(champion)
     return team_evaluation_inputs(
         validation, champion_run_id=run_id, champion_model=champion

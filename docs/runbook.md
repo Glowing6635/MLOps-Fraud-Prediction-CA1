@@ -121,6 +121,12 @@ Measure-Command { uv run run-batch $env:CUSTOMERS_URL $env:ORDERS_URL $env:LABEL
 
 On 29 Nov 2026, runs from a laptop outside us-east-1 took between 136.2 and 414.7 seconds in total, and the stage times are in [the failure log](failure-log.md). The two best took 154.1 and 136.2 seconds, and a run in the evening, when transfers to AWS in the US were slow, took 414.7 seconds. The training read took 35.6 to 208.6 seconds against its 15-second budget, and train and log took 74.0 to 176.5 seconds against 85. So a run depends on the speed of the laptop's route to us-east-1. A slower network can push the total over 180 seconds, so time the run again on the demo network.
 
+On 30 Nov 2026, with the changes in D27-03 to D27-06, the same run took 96.4 seconds with the saved copies filled and 254.9 seconds with them empty, since the training read then took 191.2 seconds. So run `uv run warm-cache` on the demo laptop before the demo, and check that the batch prints `from the local copy` for the training rows, the validation rows and the champion. The stage times for each run are in [the failure log](failure-log.md).
+
+`run-batch` keeps a copy of the training rows in `output/training-cache/` and uses it only when the database still holds exactly those rows, as D27-03 in [the decision log](decision-log.md) explains. It does the same for the validation rows, in a second file, and for the champion model, which it only uses when the alias still points at the same version. A batch prints `Training rows from the local copy` or `Training rows from the database`, with how long the check took, and the same for the validation rows and the champion.
+
+Before a demo, or on a new laptop, run `uv run warm-cache` once with the same `.env` as the batch. It saves all three copies and prints where each one came from, so the first batch doesn't have to read from the database. Run it again whenever a batch says it read from the database. To read every row each time, set `TRAINING_CACHE_DIR=off`. To clear the copies, delete that folder. Keep the folder on the laptop and private, since the run trusts what it finds there once the check passes.
+
 ## Daily review queue
 
 After a batch is loaded, this ranks its orders with the champion: the version of the registered model `fraud-candidate` that its alias `champion` names in MLflow. Nothing is retrained. Use the same `.env` as for loading a batch, with the `<name>_writer` user.
@@ -289,5 +295,8 @@ Run this once during a rehearsal, and again 30 minutes before the stakeholder de
    ```
 
    It passes only when it prints `password_hits: 0 0`. Delete the captured log files after recording the pass, and never commit files under `output/`.
+
+7. **The saved copies are filled and used.** Run `uv run warm-cache` with the demo `.env`. It prints `from the local copy` for the training rows, the validation rows and the champion, and it passes when a second run prints that too. The first run on a laptop, or after anything other than a new batch changes a training row, prints `from the database` and takes one to four minutes. A new batch with orders inside the training window prints `from the local copy and new rows` and takes only a few seconds more. Keep `output/training-cache/` and never delete it.
+8. **A timed run stays inside the limit on the demo network.** Set `TRAINING_CACHE_DIR` to a folder of its own, such as `output/training-cache-rehearsal`. The demo's folder holds one copy for each window, so a rehearsal on the `rehearsal` database would replace the copies from `fraud` and the demo would run cold. Then run `uv run warm-cache` once and `uv run run-batch` with a rehearsal batch, and record the stage times and the network's name in [the failure log](failure-log.md). It passes when the total is under 180 seconds.
 
 Never open, download or test the first real batch's URLs before the demo, in this checklist or anywhere else. The first thing to read them is `uv run run-batch` at the demo.

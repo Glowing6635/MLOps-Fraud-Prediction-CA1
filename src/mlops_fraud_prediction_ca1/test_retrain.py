@@ -314,6 +314,66 @@ def test_candidate_size_failures_and_unique_ids(inputs, monkeypatch):
     assert all("size limit" in failure for failure in first.failures.values())
 
 
+def _fake_result():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        report=SimpleNamespace(
+            at_k=SimpleNamespace(fraud_caught=1), average_precision=0.5
+        ),
+        fit_seconds=0.1,
+    )
+
+
+def test_candidates_are_trained_at_the_same_time(inputs, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    both_started = threading.Barrier(len(inputs.models), timeout=10)
+
+    def train_together(estimator, **kwargs):
+        # Passes only when every candidate is inside this call at once.
+        both_started.wait()
+        return "run", _fake_result()
+
+    report = retrain.run_evaluation_mode(
+        None,
+        inputs,
+        batch_id="new",
+        train_candidate=train_together,
+        score_rows=_score_champion,
+        parallel=True,
+    )
+    assert report.exit_code == 0
+    assert list(report.results) == [model.name for model in inputs.models]
+
+
+def test_a_candidate_that_failed_beside_the_others_gets_one_more_try(
+    inputs, monkeypatch
+):
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    calls = {}
+
+    def fail_once(estimator, *, tags, **kwargs):
+        name = tags["model"]
+        calls[name] = calls.get(name, 0) + 1
+        if name == inputs.models[0].name and calls[name] == 1:
+            raise RuntimeError("database is locked")
+        return "run", _fake_result()
+
+    report = retrain.run_evaluation_mode(
+        None,
+        inputs,
+        batch_id="new",
+        train_candidate=fail_once,
+        score_rows=_score_champion,
+        parallel=True,
+    )
+    assert report.exit_code == 0 and not report.failures
+    assert calls[inputs.models[0].name] == 2
+    assert calls[inputs.models[1].name] == 1
+
+
 def test_manifest_requires_every_expected_engineer(inputs):
     with pytest.raises(ValueError, match="engineer-c"):
         validate_manifest(inputs.models, [*inputs.engineers, "engineer-c"])
@@ -445,3 +505,74 @@ def test_combined_champion_receives_history_rows_during_retrain(inputs, tracker)
     )
     assert report.exit_code == 0
     assert report.results["boosted-trees-v2"]["fraud_caught_at_k"] >= 0
+
+
+def test_candidates_are_trained_one_after_another_unless_asked_otherwise(
+    inputs, monkeypatch
+):
+    import threading
+
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    running = []
+    most = []
+    guard = threading.Lock()
+
+    def train_alone(estimator, **kwargs):
+        with guard:
+            running.append(1)
+            most.append(len(running))
+        with guard:
+            running.pop()
+        return "run", _fake_result()
+
+    report = retrain.run_evaluation_mode(
+        None,
+        inputs,
+        batch_id="new",
+        train_candidate=train_alone,
+        score_rows=_score_champion,
+    )
+    assert report.exit_code == 0 and max(most) == 1
+
+
+def test_a_candidate_that_fails_without_parallel_training_is_not_retried(
+    inputs, monkeypatch
+):
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    calls = []
+
+    def always_fail(estimator, *, tags, **kwargs):
+        calls.append(tags["model"])
+        raise RuntimeError("broken")
+
+    report = retrain.run_evaluation_mode(
+        None,
+        inputs,
+        batch_id="new",
+        train_candidate=always_fail,
+        score_rows=_score_champion,
+    )
+    assert report.exit_code == 1
+    assert sorted(calls) == sorted(model.name for model in inputs.models)
+
+
+def test_a_champion_report_given_in_advance_is_used_and_the_champion_is_not_scored_again(
+    inputs, monkeypatch
+):
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    ahead = _score_champion(inputs.champion_model, inputs.validation_rows, k=inputs.k)
+
+    def must_not_score(*args, **kwargs):
+        raise AssertionError("scored the champion again")
+
+    report = retrain.retrain(
+        inputs,
+        batch_id="new",
+        etl_run_id="etl-ahead",
+        read_rows=lambda: _snapshot(),
+        train_candidate=lambda estimator, **kwargs: ("run", _fake_result()),
+        score_rows=must_not_score,
+        log=lambda _: None,
+        champion_report=ahead,
+    )
+    assert report.exit_code == 0 and not report.failures
