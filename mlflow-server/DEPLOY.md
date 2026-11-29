@@ -429,8 +429,9 @@ SecureStrings and write to the new bucket. The script runs
 The platform skips SSH and CodeCommit prompts. The script attaches the DB
 group and sets its VPC and the available default-for-AZ subnets in zones
 offering `t3.small` at creation.
-It waits up to 18 minutes, then retries `/health` for up to 5 minutes while
-MLflow finishes its first start. `--create-only` refuses reuse.
+It waits up to 18 minutes, then retries `/health` for about 5 minutes while
+MLflow finishes its first start, and exits non-zero if it never answers OK.
+`--create-only` refuses reuse.
 
 ```bash
 MLFLOW_ARTIFACTS_DESTINATION="s3://$ARTIFACT_BUCKET/artifacts" \

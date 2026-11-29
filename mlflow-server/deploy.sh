@@ -270,4 +270,9 @@ fi
 eb status "$env_name" --region "$region"
 echo "Health check: curl -fsS http://${host}/health"
 # Beanstalk can report Ready before MLflow finishes its first start, when nginx returns 502.
-curl -fsS --retry 30 --retry-delay 10 --retry-all-errors "http://${host}/health" && echo
+if ! curl -fsS --connect-timeout 5 --max-time 10 --retry 30 --retry-delay 10 \
+    --retry-max-time 300 --retry-all-errors "http://${host}/health"; then
+  echo "MLflow did not answer /health with OK within about five minutes." >&2
+  exit 1
+fi
+echo
