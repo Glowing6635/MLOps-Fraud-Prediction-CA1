@@ -42,6 +42,27 @@ def test_roster_rejects_missing_engineer_and_unknown_factory(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    ("factory", "options"),
+    [
+        ("boosted_trees_model", "country_input=true"),
+        ("boosted_trees_model", "recency_half_life_days=14"),
+        ("boosted_trees_model", "country_input=true\nrecency_half_life_days=30"),
+        ("baseline_model", "country_input=true\nrecency_half_life_days=14"),
+    ],
+)
+def test_history_roster_rejects_unsupported_recipe_combinations(
+    tmp_path, factory, options
+):
+    path = _toml(
+        tmp_path,
+        f'engineers=["x"]\n[[models]]\nname="a"\nowner="x"\nfactory="{factory}"\n'
+        f"params={{}}\nhistory_features=true\n{options}\n",
+    )
+    with pytest.raises(ValueError, match="History requires boosted trees"):
+        retrain_roster.load_roster(path)
+
+
 def _inputs():
     return EvaluationInputs(
         [ModelSpec("m", "eng", _candidate)],

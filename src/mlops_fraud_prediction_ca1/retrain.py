@@ -11,6 +11,7 @@ from importlib import import_module
 import pandas as pd
 
 from .champion import SIZE_NOTE_BYTES
+from .customer_history import HISTORY_COLUMNS
 from .rds_reads import read_release_snapshot, read_training_snapshot
 from .splitting import split_orders
 
@@ -85,7 +86,9 @@ def retrain(
     release = mode == "release"
     validate_manifest(inputs.models, inputs.engineers)
     if release and any(spec.history_features for spec in inputs.models):
-        raise ValueError("The D22-01 rehearsal recipe requires evaluation mode.")
+        raise ValueError(
+            "The delayed-history rehearsal recipes require evaluation mode."
+        )
     validation, split = split_orders(inputs.validation_rows, purpose="validation")
     if (
         (not release and not split["test_locked"])
@@ -119,7 +122,13 @@ def retrain(
     validation_hash = hashlib.sha256(
         validation.to_csv(index=False).encode()
     ).hexdigest()
-    champion = score_rows(inputs.champion_model, validation, k=inputs.k)
+    champion_columns = getattr(inputs.champion_model, "feature_names_in_", ())
+    if not release and set(HISTORY_COLUMNS).issubset(champion_columns):
+        champion = score_rows(
+            inputs.champion_model, validation, k=inputs.k, training_history=train_rows
+        )
+    else:
+        champion = score_rows(inputs.champion_model, validation, k=inputs.k)
     champion_caught = champion.at_k.fraud_caught
     champion_ap = champion.average_precision
     if champion_ap is None:

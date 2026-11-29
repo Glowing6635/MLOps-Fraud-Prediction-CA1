@@ -138,8 +138,7 @@ This roster records a 29 November 2026 local entry under
 `spiralsky-boosted-trees-delayed-history`. It repeats the default four recipes
 and adds SpiralSky's D22-01 using `boosted_trees_model()`, seed 0, unweighted fit
 and the four order inputs plus three history counts. Glowing6635's two D22-03
-variants keep their own names and recipes. The proposed combined v7 is outside
-this roster. See [D25-05](decision-log.md#d25-05-local-rehearsal-of-spiralskys-delayed-history-recipe)
+variants keep their own names and recipes. See [D25-05](decision-log.md#d25-05-local-rehearsal-of-spiralskys-delayed-history-recipe)
 for the source commits and historical run evidence.
 
 The shared snapshot supplies one cleaned, validly dated and labelled row per
@@ -164,10 +163,32 @@ To replay the saved model offline, call
 with the original eligible training rows and the complete frozen validation
 cohort. The replay uses the same feature calculation. The standalone
 `train rerun` command handles base-file runs and cannot reconstruct an earlier
-batch snapshot. The ordinary champion comparison does not supply history to
-a champion expecting this recipe. Scoring-time input, team-store run IDs,
-the second review, the human freeze and official #22/#25 evidence remain
-separate acceptance dependencies.
+batch snapshot. In evaluation mode, the champion comparison supplies the same
+labelled snapshot when the pinned artifact expects the three history columns.
+
+## Dated D22-04 combined rehearsal roster
+
+Use the same disposable settings and opt-in entry point for the six-model run:
+
+```sh
+RETRAIN_ROSTER_TOML=config/retrain_roster_rehearsal_combined_2026-11-29.toml \
+  uv run --locked --offline run-batch "$CUSTOMERS_URL" "$ORDERS_URL" "$LABELS_URL"
+```
+
+This roster keeps the five recipes above and adds Glowing6635's
+`boosted-trees-v2-combined`. It uses `boosted_trees_model()` with seed 0,
+the four order inputs followed by the three delayed-history counts and
+`country_code`, and training-only recency weights with a 14-day half-life.
+Both history recipes share the same prevalidation snapshot and frozen
+validation cohort. Both require evaluation mode.
+
+D22-04 identifies validation run `319d13f11eb246e5b5ff625589d356fd` from
+clean recipe commit `aeb5f6c31f90650c1f460f8e36a507da696e8893`. The
+published decision keeps the team champion at v5 and the final-test freeze
+locked pending joint confirmation of the champion, scoring mode and freeze
+commit. The opt-in roster is for synthetic rehearsal. A full live roster run
+and the team's review and freeze remain separate delivery gates.
+[Published D22-04 decision](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/decision-log.md#d22-04--joint-preparation-of-combined-v2-country-input-14-day-recency-and-30-day-customer-history).
 
 ## Shared training harness
 
@@ -178,9 +199,9 @@ and records `batch_id`, `etl_run_id`, `champion_run_id`, `validation_sha256`,
 overrides use `model_params`, and counts and comparisons are metrics. The
 harness converts decimal order values to numbers, preserves a stored
 estimator random state when the seed is omitted, and logs `country_input`
-and `recency_half_life_days` as recipe parameters. A D22-01 run also logs
-`history_features=True` and the shared label-delay setting. It reports models over 50,000,000 bytes
-as candidate failures before artifact upload.
+and `recency_half_life_days` as recipe parameters. A delayed-history run also
+logs `history_features=True` and the shared label-delay setting. The harness
+reports models over 50,000,000 bytes as candidate failures before artifact upload.
 
 ## Offline rehearsal
 

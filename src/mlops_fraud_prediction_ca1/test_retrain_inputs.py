@@ -157,3 +157,19 @@ def test_dated_rehearsal_roster_extends_frozen_recipes(validation, monkeypatch):
     assert recipe.recency_half_life_days is None
     assert recipe.build().set_params(**recipe.params)[-1].random_state == 0
     assert rehearsal.champion_model is default.champion_model
+
+    combined_path = DEFAULT_PATH.with_name(
+        "retrain_roster_rehearsal_combined_2026-11-29.toml"
+    )
+    monkeypatch.setenv("RETRAIN_ROSTER_TOML", str(combined_path))
+    combined = retrain_inputs.build_inputs()
+    assert combined.engineers == rehearsal.engineers
+    assert combined.models[:-1] == rehearsal.models
+    recipe = combined.models[-1]
+    assert recipe.name == "boosted-trees-v2-combined"
+    assert recipe.owner == "glowing6635"
+    assert recipe.history_features
+    assert recipe.country_input is True
+    assert recipe.recency_half_life_days == 14.0
+    assert recipe.build().set_params(**recipe.params)[-1].random_state == 0
+    assert combined.champion_model is default.champion_model

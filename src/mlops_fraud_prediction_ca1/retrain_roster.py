@@ -51,9 +51,13 @@ def load_roster(
         if not isinstance(history_features, bool):
             raise TypeError("history_features must be a boolean.")
         if history_features and (
-            factory != "boosted_trees_model" or country_input or half_life is not None
+            factory != "boosted_trees_model"
+            or (country_input, half_life) not in ((False, None), (True, 14.0))
         ):
-            raise ValueError("D22-01 uses boosted trees without country or recency.")
+            raise ValueError(
+                "History requires boosted trees with neither country nor recency "
+                "(D22-01), or with country and a 14-day half-life (D22-04)."
+            )
         specs.append(
             ModelSpec(
                 entry["name"],

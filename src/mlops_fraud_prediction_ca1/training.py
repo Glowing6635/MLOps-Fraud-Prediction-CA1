@@ -287,9 +287,6 @@ def fit_and_score(
             for purpose in ("train", "validation")
         )
     )
-    if country_input:
-        train_x = _with_country(train_keys, train_x)
-        validation_x = _with_country(validation_keys, validation_x)
     if history:
         train_x = _with_history(train_keys, train_x, train_keys)
         validation_x = _with_history(
@@ -297,6 +294,9 @@ def fit_and_score(
             validation_x,
             pd.concat([train_keys, validation_keys], ignore_index=True),
         )
+    if country_input:
+        train_x = _with_country(train_keys, train_x)
+        validation_x = _with_country(validation_keys, validation_x)
     check_feature_columns(train_x)
     fit_params = {}
     if recency_half_life_days is not None:

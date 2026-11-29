@@ -1,0 +1,50 @@
+# D22-04 local synthetic rehearsal, 2026-11-29. See docs/retraining.md.
+# The first five entries mirror retrain_roster_rehearsal_2026-11-29.toml.
+engineers = ["spiralsky", "glowing6635"]
+
+[[models]]
+name = "baseline"
+owner = "spiralsky"
+factory = "baseline_model"
+params = {}
+
+[[models]]
+name = "boosted-trees"
+owner = "glowing6635"
+factory = "boosted_trees_model"
+params = {}
+
+# D22-03 country + 14-day recency, logged as b2bd3d5fa09c40eb8a0dc25494615377.
+[[models]]
+name = "boosted-trees-v2"
+owner = "glowing6635"
+factory = "boosted_trees_model"
+params = { histgradientboostingclassifier__random_state = 0 }
+country_input = true
+recency_half_life_days = 14.0
+
+# D22-03 country-only, logged separately as 12211efba1a9439894aba6b331ac7bae.
+[[models]]
+name = "boosted-trees-v2-country-only"
+owner = "glowing6635"
+factory = "boosted_trees_model"
+params = { histgradientboostingclassifier__random_state = 0 }
+country_input = true
+
+# SpiralSky D22-01, source recipe 688f175 (+ b7ed237 / b207092), seed 0.
+[[models]]
+name = "spiralsky-boosted-trees-delayed-history"
+owner = "spiralsky"
+factory = "boosted_trees_model"
+params = { histgradientboostingclassifier__random_state = 0 }
+history_features = true
+
+# D22-04 combined validation run 319d13f11eb246e5b5ff625589d356fd.
+[[models]]
+name = "boosted-trees-v2-combined"
+owner = "glowing6635"
+factory = "boosted_trees_model"
+params = { histgradientboostingclassifier__random_state = 0 }
+country_input = true
+recency_half_life_days = 14.0
+history_features = true
