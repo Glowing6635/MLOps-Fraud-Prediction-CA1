@@ -436,7 +436,7 @@ Use these initial targets when choosing the candidate list and instrumenting the
 | --- | ---: | --- |
 | Fetch and validate | 25 | Download and validate all three inputs. |
 | Clean and load | 30 | Clean the batch, capture starting counts and commit the database writes. |
-| Read training data | 15 | Read the eligible rows from RDS once for all candidates. |
+| Read training data | 15 | Read the eligible rows from RDS once for all candidates, and from D27-06 on, load and score the champion beside the check. |
 | Train and log | 85 | Fit the full candidate list, evaluate it as required and finish MLflow logging, including artifact uploads. |
 | Report | 15 | Obtain final counts and print the batch summary and filtered MLflow URL. |
 
