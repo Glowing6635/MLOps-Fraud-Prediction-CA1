@@ -480,6 +480,7 @@ not met.
 - Reason: an equal row count does not show a changed label, value or date, and InnoDB cannot share one read view across connections, so a true snapshot needs a serial read. In one-off timings on 29 Nov, from a laptop outside us-east-1, one connection took 43 to 156 s for the training window and eight took 21 to 35 s, against a budget of 180 s for the whole run (D27-01). Those timings are not recorded elsewhere in this repository. Checking the checksum of the rows each reader actually returned, and not only the database before and after, also catches a reader that sees a value changed for a moment. It needs no second scan, and the first summary runs beside the readers.
 - Limit: it is a check, not a lock, and the checksum is a 32-bit hash per row, so a change that leaves the sum equal would not show, which is very unlikely. A table lock held while the readers run would remove that gap, but needs `LOCK TABLES` on the writer logins, which the team has not granted.
 - Rejected: reading the rows on one connection in one transaction, which SpiralSky first proposed as the simplest exact fix. It is exact, but it would take the training read back to one connection's speed. A second summary taken after the read, which an earlier version used, was dropped since the returned checksums make it unnecessary.
+
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.
