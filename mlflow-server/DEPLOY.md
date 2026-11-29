@@ -117,9 +117,10 @@ environment, CNAME, four parameter names, database names, MySQL user and bucket
 as you create them so you can clean up after a partial deployment.
 
 1. Connect as RDS admin over TLS with certificate verification through the
-   approved database access route. On the existing instance, create two fresh
-   schemas and a MySQL account scoped to them. Use unique names if these example
-   names already exist. Keep the generated database password private.
+   [approved database access route](#scoped-lab-database-access). On the
+   existing instance, create two fresh schemas and a MySQL account scoped to
+   them. Use unique names if these example names already exist. Keep the
+   generated database password private.
 
    ```sql
    CREATE DATABASE mlflowp26rehearsal;
@@ -136,7 +137,7 @@ as you create them so you can clean up after a partial deployment.
    If Beanstalk creates that group during deploy, identify it from the
    disposable environment's EC2 instance and add the rule from a second shell
    while first boot waits for RDS. Record the RDS security group ID and the
-   temporary ingress rule ID.
+   temporary ingress rule ID as `eb_rule_id`.
 3. Create four separate SecureStrings in the sandbox account and deployment
    region. For the two URIs, use the RDS endpoint, dedicated MySQL user and
    corresponding database above. Follow the password URI escaping rules in
@@ -201,6 +202,135 @@ as you create them so you can clean up after a partial deployment.
    synthetic test data. Record the run ID and verification outcome without
    copying credentials. Follow the team's access rules for the HTTP endpoint.
 
+#### Scoped lab database access
+
+Database setup and SQL cleanup in the team lab require an approved source and
+an admin connection that verifies the RDS certificate and hostname. If the
+approved route already reaches RDS, use it as-is. If the lab owner has approved
+temporary direct access from your operator machine, use the procedure below.
+Run it in Bash on that machine with `curl`, Python 3, the lab AWS CLI session,
+a MySQL client that supports `VERIFY_IDENTITY`, and the trusted RDS CA bundle.
+
+Set `lab_account_id`, `lab_region`, `rds_instance_id`, `rds_sg_id`,
+`operator`, `rds_ca_bundle` and `rds_admin_user` locally from the approved lab
+details. Use an operator identifier with letters, digits, hyphens or underscores.
+Keep the actual IDs, addresses and credentials in the approved private workspace.
+
+```bash
+aws sts get-caller-identity --region "$lab_region" --query Account --output text
+aws rds describe-db-instances --region "$lab_region" \
+  --db-instance-identifier "$rds_instance_id" \
+  --query 'DBInstances[0].{Arn:DBInstanceArn,Endpoint:Endpoint,Groups:VpcSecurityGroups}'
+```
+
+Confirm the caller account and RDS ARN against `lab_account_id` and the
+approved region and instance. Confirm the endpoint uses port 3306 and the
+approved `rds_sg_id` is an active security group attached to that instance.
+Set `rds_endpoint` to the returned DNS name. Stop if any target differs.
+
+From the same approved network that MySQL will use, get your current public
+IPv4 from `https://checkip.amazonaws.com`. Confirm it is the public egress
+address for that machine's database connection before using it. If the egress
+changes or this route cannot reach the database, check with the lab owner.
+
+```bash
+operator_ipv4=$(curl -4fsS https://checkip.amazonaws.com) &&
+operator_cidr=$(python3 -c '
+from ipaddress import IPv4Address
+from sys import argv
+
+address = IPv4Address(argv[1])
+if not address.is_global or address.is_multicast:
+    raise SystemExit("Expected a public IPv4 address")
+print(f"{address}/32")
+' "$operator_ipv4") &&
+printf '%s\n' "$operator_cidr"
+```
+
+Continue only if this succeeds. Before adding ingress, privately record the
+target group's current rule IDs and their details for recovery if the request
+is interrupted.
+
+```bash
+aws ec2 describe-security-group-rules --region "$lab_region" \
+  --filters "Name=group-id,Values=$rds_sg_id" --output json
+```
+
+Add one inbound TCP 3306 rule for your IPv4/32. Use a fresh description that
+contains the operator and UTC date. Capture the **new** rule ID from the create
+response and record it immediately with the region, group, CIDR and description
+in your private cleanup notes.
+
+```bash
+rule_description="p26-${operator}-$(date -u +%Y%m%dT%H%M%SZ)"
+operator_rule_id=
+if operator_rule_id=$(aws ec2 authorize-security-group-ingress \
+  --region "$lab_region" --group-id "$rds_sg_id" \
+  --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,IpRanges=[{CidrIp=$operator_cidr,Description=$rule_description}]" \
+  --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text) &&
+  [[ $operator_rule_id =~ ^sgr-[0-9a-f]+$ ]]; then
+  printf 'New operator rule: %s\n' "$operator_rule_id"
+else
+  unset operator_rule_id
+  printf 'Ingress creation unconfirmed. Reconcile before continuing.\n' >&2
+fi
+```
+
+A duplicate rule error leaves the existing rule under its original ownership.
+If the create response is lost or has no ID, list the group's rules again.
+Recover an ID only when it was absent from your preflight listing and uniquely
+matches this attempt's description, inbound TCP 3306 and exact IPv4/32. If
+ownership is unclear, stop and ask the lab owner to reconcile it before any
+revoke or retry.
+
+Use the same approved route for setup and final SQL cleanup. Enter the admin
+password at the MySQL prompt.
+
+```bash
+mysql --host="$rds_endpoint" --port=3306 --user="$rds_admin_user" \
+  --ssl-ca="$rds_ca_bundle" --ssl-mode=VERIFY_IDENTITY --password
+```
+
+[AWS RDS MySQL TLS instructions](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstanceSSL.CLI.html)
+
+Keep the recorded rule ID available through [Disposable cleanup](#disposable-cleanup).
+Run the operator rule cleanup below even if setup, deployment or SQL cleanup
+fails or is interrupted. If SQL cleanup cannot finish during the attempt,
+record the remaining SQL objects privately, close the connection and remove
+the rule. Resume cleanup later through an approved route.
+
+##### Remove the temporary operator rule
+
+After the last SQL cleanup command, exit MySQL. Reconfirm the lab account,
+region and RDS group, and restore the recorded `operator_rule_id` if using a
+new shell. If this attempt created a rule, revoke only that ID. Leave all
+pre-existing rules in place.
+
+```bash
+if [[ ${operator_rule_id:-} =~ ^sgr-[0-9a-f]+$ ]]; then
+  if ! aws ec2 revoke-security-group-ingress --region "$lab_region" \
+      --group-id "$rds_sg_id" --security-group-rule-ids "$operator_rule_id"; then
+    printf 'Revoke returned an error. Check the exact rule below.\n' >&2
+  fi
+fi
+```
+
+Independently check the exact ID in the same group even if revoke returned an
+error. A successful describe with count `0` confirms removal. If the count
+is nonzero, recheck after AWS propagation and retry the exact-ID revoke if
+the rule remains. If describe fails, recover the approved lab session and
+repeat the check. If verification still fails, give the lab owner the recorded
+group and rule IDs privately for follow-up.
+
+```bash
+if [[ ${operator_rule_id:-} =~ ^sgr-[0-9a-f]+$ ]]; then
+  aws ec2 describe-security-group-rules --region "$lab_region" \
+    --filters "Name=group-id,Values=$rds_sg_id" \
+              "Name=security-group-rule-id,Values=$operator_rule_id" \
+    --query 'length(SecurityGroupRules)' --output json
+fi
+```
+
 #### Disposable cleanup
 
 Confirm the caller identity and region, then match every target below to the
@@ -246,14 +376,20 @@ created.
    ```
 
 4. Connect over the same RDS admin route and remove the two dedicated
-   databases and the dedicated user. Then revoke any temporary RDS ingress rule
-   using the exact ID you recorded:
-   `aws ec2 revoke-security-group-ingress --group-id "$rds_sg_id" --security-group-rule-ids "$rule_id"`.
+   databases and the dedicated user. Then
+   [remove and verify the temporary operator rule](#remove-the-temporary-operator-rule)
+   if you created one. The separate EB instance ingress rule from step 2
+   uses its own recorded ID. Revoke it if this attempt created it.
 
    ```sql
    DROP DATABASE mlflowp26rehearsal;
    DROP DATABASE mlflowp26rehearsalauth;
    DROP USER 'mlflowp26rehearsal'@'%';
+   ```
+
+   ```bash
+   aws ec2 revoke-security-group-ingress --region "$AWS_DEFAULT_REGION" \
+     --group-id "$rds_sg_id" --security-group-rule-ids "$eb_rule_id"
    ```
 
 5. Clear the disposable client settings and credentials and remove the
