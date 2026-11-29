@@ -36,7 +36,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Champion selection, v2 features, and registry moves | D15-01 to D15-07, D22-01, D22-03, D22-04 |
 | Per-batch retraining, deployment settings, and stage budget | D25-01, D25-02, D26-01, D27-01, D27-02, D27-03, D27-04, D27-05, D27-06, D27-07 |
-| Final test-window evaluation | D23-01 |
+| Final test-window evaluation | D23-01, D23-02 |
 
 ## Handover check
 
@@ -1329,3 +1329,11 @@ local result. Still open as listed above: the team-server log, the #15 review an
   why, and then the old run's `final_test` tag changed by hand).
 - Limit: "once" holds within one MLflow store, so the real run goes to the
   team's server only ([final-test.md](final-test.md)).
+
+## D23-02: v7 was scored once on the test window
+
+- Recorded: 2026-11-30. Accountable engineer: Glowing6635, with SpiralSky's go-ahead. Affected PBIs: #23, #25, #34.
+- Decision: `fraud-candidate` v7 was scored once, as trained, on the test window from 2023-04-17 to 2023-05-11, with K = 250 and the rule threshold X = 13.36 SGD. It ran from commit `34d1dbc8db282b3889a5bcdc2f693ced877842ea`, which only turns on `final_evaluation_enabled` on top of the freeze commit `e7fecbbb865181db6fbbd14fd2647eefd4d2b01f`, and that commit only changed v5 to v7. The logged run is `181b8eb55a114c9a8138301b9ad155a4`, and it is the only run tagged `final_test` in the team store. The next commit turns the setting off again, so ordinary reads leave the test window out.
+- Result: at K the model caught 3,199 of the 15,584 fraud orders among 124,989 orders, with precision 0.533 and recall 0.205. At 2K it caught 5,829, and the average precision over the window was 0.412. The rule flagged 154 orders and caught 91. The model at the same number of flags caught 112, so it beat the rule. These are the numbers to report, and scoring again needs a new entry here that says why.
+- Reason: the model, the mode, K and X were frozen in `e7fecbb` before the run, and nothing was changed after the result.
+- The scores for #34 were exported to a private folder outside the repository, and the run records the file's SHA-256, `6d7f2c5c8339531f0373baff6c6da71d81e328835be994e6cc86b2acd9476d50`. The file stays out of the repository. The `champion` alias is still on v5 and v7 has no alias, so the registry did not change.
