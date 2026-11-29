@@ -783,6 +783,7 @@ local result. Still open as listed above: the team-server log, the #15 review an
   - `uv run train rerun 319d13f11eb246e5b5ff625589d356fd --data-dir data`: passed (`fraud_caught_at_k=3625`, `average_precision=0.536712310436131`, `same_commit=True`, `reproduced=True`).
   - Read-only `uv run champion-pick --k 250` Comparison ID: `b41f2824370818b2b5316674c8994ddeddfd6d79c659f230d11bc4e4c63586a9` (ranked `#1`; `fraud-candidate@champion` kept untouched at `v5` with `v6` as `@challenger` pending joint review).
   - Three-way scoring parity verified across `training.score_labelled_rows`, `final_test._features`, and `review_queue` both in `test_customer_history.py` and across 5 live validation orders (`order_date = 2023-04-09`, non-zero 30-day counts matching identically).
+- Pick and registration (29 Nov 2026): SpiralSky chose the combined child `319d13f11eb246e5b5ff625589d356fd` over `v5`, since it caught 222 more frauds at K and had the better AP on the same comparison. Its logged model was registered as `fraud-candidate` `v7` (`READY`, source `models:/m-0fd928a247ea4369a3feb9d16215bbcd`) with no alias, and the aliases read back unchanged: `champion` is `v5` and `challenger` is `v6`. The scoring mode is `as_trained`, and the freeze commit is `aeb5f6c31f90650c1f460f8e36a507da696e8893`. `config/final_test.toml` still names `v5` and `config/time_split.toml` is still locked, so #23 waits for SpiralSky's explicit go-ahead and a commit that changes the version to `7`.
 
 ## D18-01 — Baseline rule, account age, loyalty and the threshold selection procedure
 
