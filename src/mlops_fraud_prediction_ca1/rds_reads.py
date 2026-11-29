@@ -61,18 +61,26 @@ ORDER BY o.order_date, o.country_code, o.order_id
 
 _ORDER_BY = "ORDER BY o.order_date, o.country_code, o.order_id"
 _SORT_COLUMNS = ["order_date", "country_code", "order_id"]
-_SNAPSHOT_SUMMARY = """
-SELECT
-    COUNT(CASE WHEN {predicate} THEN 1 END),
-    COUNT(CASE WHEN NOT ({predicate}) THEN 1 END),
-    COALESCE(SUM(CASE WHEN {predicate} THEN l.is_fraud END), 0),
-    COALESCE(SUM(CASE WHEN {predicate} THEN CRC32(CONCAT_WS('|',
+# A checksum of one order row over every column the training reads. The snapshot
+# summary adds it up in the database, and each parallel read returns it with its rows,
+# so the two sums can be compared.
+_ROW_CHECKSUM = """CRC32(CONCAT_WS('|',
         IFNULL(o.country_code, '~'), IFNULL(o.order_id, '~'), IFNULL(o.batch_id, '~'),
         IFNULL(o.collect_type, '~'), IFNULL(o.payment_method, '~'),
         IFNULL(o.order_value, '~'), IFNULL(o.num_items_ordered, '~'),
         IFNULL(o.order_date, '~'), IFNULL(l.customer_id, '~'), IFNULL(l.is_fraud, '~')
-    )) END), 0),
-    COUNT(CASE WHEN NOT ({predicate}) AND o.order_date >= %s THEN 1 END)
+    ))"""
+_CHECKED_QUERY = _ORDER_ONLY_QUERY.replace(
+    "l.customer_id, l.is_fraud\nFROM",
+    f"l.customer_id, l.is_fraud,\n    {_ROW_CHECKSUM} AS row_checksum\nFROM",
+)
+_SNAPSHOT_SUMMARY = f"""
+SELECT
+    COUNT(CASE WHEN {{predicate}} THEN 1 END),
+    COUNT(CASE WHEN NOT ({{predicate}}) THEN 1 END),
+    COALESCE(SUM(CASE WHEN {{predicate}} THEN l.is_fraud END), 0),
+    COALESCE(SUM(CASE WHEN {{predicate}} THEN {_ROW_CHECKSUM} END), 0),
+    COUNT(CASE WHEN NOT ({{predicate}}) AND o.order_date >= %s THEN 1 END)
 FROM orders o
 JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
 """
@@ -117,8 +125,11 @@ def _read(
     *,
     include_customers: bool = True,
     ordered: bool = True,
+    checksum: bool = False,
 ) -> pd.DataFrame:
     sql = _QUERY if include_customers else _ORDER_ONLY_QUERY
+    if checksum and not include_customers:
+        sql = _CHECKED_QUERY
     sql = sql.format(predicate=predicate)
     if not ordered:
         sql = sql.replace(_ORDER_BY, "")
@@ -150,12 +161,14 @@ def read_in_parallel(
     end: date,
     *,
     chunks: int = _READ_CONNECTIONS["train"],
+    checksum: bool = False,
 ) -> pd.DataFrame:
     """The `_ORDER_ONLY_QUERY` rows in `[start, end)`, read as date ranges over parallel connections.
 
     The team database is often far from the laptop, where one connection's throughput
     sets the time (D27-01). The ranges don't overlap and together cover `[start, end)`,
-    and the result is sorted as the query's `ORDER BY` sorts it.
+    and the result is sorted as the query's `ORDER BY` sorts it. With `checksum`, each
+    row also carries `row_checksum`, computed by the database as it read the row.
     """
     edges = chunk_edges(start, end, chunks)
     ranges = list(pairwise(edges))
@@ -169,6 +182,7 @@ def read_in_parallel(
                 (*parameters, bounds[0].isoformat(), bounds[1].isoformat()),
                 include_customers=False,
                 ordered=False,
+                checksum=checksum,
             )
 
     with ThreadPoolExecutor(len(ranges)) as pool:
@@ -198,11 +212,11 @@ def read_training_snapshot(
     Without them, the rows come over parallel connections, and InnoDB cannot share
     one read view between connections. So the snapshot is taken first, before any
     reader starts, and it summarises the rows: their count, fraud count and a
-    checksum over every column the training reads. Once the rows are read, the same
-    summary is taken again on a new connection. If it differs from the snapshot's, or
-    does not match the rows read, a load or an edit changed the rows meanwhile, and
-    the read stops. It is a check and not a lock: a change made and then undone while
-    the rows were read would not show.
+    checksum over every column the training reads. Each reader returns the same
+    checksum for each row it read, and the sum of those must equal the snapshot's.
+    If the count, the fraud count or the checksum differs, a load or an edit changed
+    the rows while they were read, and the read stops. A checksum is a 32-bit hash
+    per row, so a change that leaves it equal would not show, which is very unlikely.
     """
     predicate, parameters = sql_date_predicate(purpose="train")
     policy = load_policy()
@@ -223,17 +237,18 @@ def read_training_snapshot(
                         parameters,
                         policy.train_start,
                         policy.validation_start,
+                        checksum=True,
                     )
                     before = _summary(conn, predicate, parameters, validation_start)
                     rows = pending.result()
-    in_window, excluded, fraud, _, late = before
+    in_window, excluded, fraud, fingerprint, late = before
     if not include_customers:
-        with engine.connect() as fresh:
-            after = _summary(fresh, predicate, parameters, validation_start)
+        read_checksum = int(rows["row_checksum"].sum())
+        rows = rows.drop(columns="row_checksum")
         if (
-            after != before
-            or in_window != len(rows)
+            in_window != len(rows)
             or fraud != int(rows["is_fraud"].sum())
+            or fingerprint != read_checksum
         ):
             raise ValueError(
                 "The training rows changed while they were read. Run the batch again."

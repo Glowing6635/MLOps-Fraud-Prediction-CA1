@@ -88,40 +88,77 @@ def test_snapshot_counts_rows_and_exclusions_of_a_quiet_database(database, write
         assert counts == {"excluded_date_rows": 1, "excluded_late_rows": 0}
 
 
-def test_snapshot_stops_when_a_label_and_a_date_change_but_the_counts_do_not(
-    database, write_batch
-):
+def _read_while_changing(database, change, covering_date="2023-01-05"):
+    """Read the training snapshot, applying `change` in its own committed transaction
+    just before the reader whose date range covers `covering_date` runs."""
     from sqlalchemy import event
 
     from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
 
-    _load_two_orders(database, write_batch)
     changed = []
 
     def change_after_the_snapshot_starts(
         conn, cursor, statement, parameters, context, many
     ):
-        if "CRC32(" not in statement or changed:
+        if "AS row_checksum" not in statement or changed:
+            return
+        if not parameters[-2] <= covering_date < parameters[-1]:
             return
         changed.append(True)
         with database.begin() as writer:
-            writer.exec_driver_sql(
-                "UPDATE labels SET is_fraud = 1 WHERE order_id = 'train'"
-            )
-            writer.exec_driver_sql(
-                "UPDATE orders SET order_date = '2023-04-20' WHERE order_id = 'early'"
-            )
+            change(writer)
 
     event.listen(database, "before_cursor_execute", change_after_the_snapshot_starts)
     try:
-        with pytest.raises(ValueError, match="changed while they were read"):
-            read_training_snapshot(database)
+        return read_training_snapshot(database)
     finally:
         event.remove(
             database, "before_cursor_execute", change_after_the_snapshot_starts
         )
-    assert changed == [True]
-    # Run again, the rows are stable, and the read sees both committed changes.
+        assert changed == [True]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE labels SET is_fraud = 1 WHERE order_id = 'train'",
+        "UPDATE orders SET order_value = 99 WHERE order_id = 'train'",
+        "UPDATE orders SET order_date = '2023-01-06' WHERE order_id = 'early'",
+    ],
+    ids=["label", "order value", "order moves into the window"],
+)
+def test_snapshot_stops_when_a_row_changes_during_the_read_but_the_counts_do_not(
+    database, write_batch, statement
+):
+    _load_two_orders(database, write_batch)
+
+    covering = "2023-01-06" if "early" in statement else "2023-01-05"
+    with pytest.raises(ValueError, match="changed while they were read"):
+        _read_while_changing(
+            database,
+            lambda writer: writer.exec_driver_sql(statement),
+            covering_date=covering,
+        )
+
+
+def test_snapshot_stops_when_a_reader_sees_a_value_that_is_back_to_normal_afterwards(
+    database, write_batch
+):
+    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+
+    _load_two_orders(database, write_batch)
+    with pytest.raises(ValueError, match="changed while they were read"):
+        _read_while_changing(
+            database,
+            lambda writer: writer.exec_driver_sql(
+                "UPDATE orders SET order_value = 99 WHERE order_id = 'train'"
+            ),
+        )
+    with database.begin() as writer:
+        writer.exec_driver_sql(
+            "UPDATE orders SET order_value = 5 WHERE order_id = 'train'"
+        )
     rows, counts = read_training_snapshot(database)
-    assert rows["is_fraud"].tolist() == [1]
-    assert counts == {"excluded_date_rows": 1, "excluded_late_rows": 1}
+    assert rows["order_value"].astype(float).tolist() == [5.0]
+    assert "row_checksum" not in rows.columns
+    assert counts == {"excluded_date_rows": 1, "excluded_late_rows": 0}

@@ -102,11 +102,17 @@ def test_unordered_reads_drop_only_the_order_by():
     assert rds_reads._ORDER_BY in rds_reads._ORDER_ONLY_QUERY
 
 
-SNAPSHOT_COLUMNS = ["country_code", "order_id", "order_date", "is_fraud"]
+SNAPSHOT_COLUMNS = [
+    "country_code",
+    "order_id",
+    "order_date",
+    "is_fraud",
+    "row_checksum",
+]
 SNAPSHOT_ROWS = [
-    ("PK", "b", date(2023, 1, 3), 0),
-    ("MY", "a", date(2023, 1, 1), 1),
-    ("TH", "d", date(2023, 1, 10), 0),
+    ("PK", "b", date(2023, 1, 3), 0, 100000),
+    ("MY", "a", date(2023, 1, 1), 1, 20000),
+    ("TH", "d", date(2023, 1, 10), 0, 3456),
 ]
 
 
@@ -125,7 +131,7 @@ class SnapshotResult:
 
 
 class SnapshotConnection:
-    """A connection that records the order of statements, and serves summaries."""
+    """A connection that records the order of statements, and serves the summary."""
 
     def __init__(self, engine):
         self.engine = engine
@@ -148,26 +154,23 @@ class SnapshotConnection:
         if sql.startswith("START TRANSACTION WITH CONSISTENT SNAPSHOT"):
             self.engine.log.append(("snapshot", None))
             return SnapshotResult([])
-        if "CRC32(" in sql:
+        if "COUNT(CASE" in sql:
             self.engine.log.append(("summary", None))
-            self.engine.summaries += 1
-            return SnapshotResult(self.engine.next_summary())
+            return SnapshotResult(self.engine.summary)
         low, high = (
             date.fromisoformat(parameters[-2]),
             date.fromisoformat(parameters[-1]),
         )
-        self.engine.log.append(("read", None))
-        return SnapshotResult([r for r in SNAPSHOT_ROWS if low <= r[2] < high])
+        self.engine.log.append(("read", sql))
+        rows = [r for r in self.engine.rows if low <= r[2] < high]
+        return SnapshotResult(rows)
 
 
 class SnapshotEngine:
-    def __init__(self, before, after):
+    def __init__(self, summary, rows=SNAPSHOT_ROWS):
         self.log = []
-        self.summaries = 0
-        self._summaries = [before, after]
-
-    def next_summary(self):
-        return self._summaries[self.summaries - 1]
+        self.summary = summary
+        self.rows = rows
 
     def connect(self):
         return SnapshotConnection(self)
@@ -177,28 +180,32 @@ class SnapshotEngine:
 SUMMARY = (3, 7, 1, 123456, 4)
 
 
-def test_snapshot_starts_before_any_reader_and_returns_rows_and_counts():
-    engine = SnapshotEngine(SUMMARY, SUMMARY)
+def test_snapshot_starts_before_any_reader_and_returns_rows_without_the_checksum():
+    engine = SnapshotEngine(SUMMARY)
     rows, counts = rds_reads.read_training_snapshot(engine)
 
     assert sorted(rows["order_id"]) == ["a", "b", "d"]
+    assert "row_checksum" not in rows.columns
     assert counts == {"excluded_date_rows": 7, "excluded_late_rows": 4}
     steps = [step for step, _ in engine.log]
     assert steps.index("snapshot") < steps.index("read")
+    assert steps.count("summary") == 1
     assert ("options", {"isolation_level": "REPEATABLE READ"}) in engine.log
-    assert engine.summaries == 2
+    assert all("AS row_checksum" in sql for step, sql in engine.log if step == "read")
 
 
-def test_snapshot_stops_when_a_label_changed_while_the_rows_were_read():
-    changed = (3, 7, 2, 123999, 4)
+def test_snapshot_stops_when_a_returned_order_value_differs_from_the_snapshot():
+    # The database's own summary is the same before and after, but one reader saw a
+    # temporarily changed order value, so its row checksum is not the snapshot's.
+    changed_value = [
+        row[:4] + (row[4] + 1 if row[1] == "b" else row[4],) for row in SNAPSHOT_ROWS
+    ]
     with pytest.raises(ValueError, match="changed while they were read"):
-        rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY, changed))
+        rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY, changed_value))
 
 
 def test_snapshot_stops_when_the_rows_read_do_not_match_the_summary():
-    short = (4, 7, 1, 123456, 4)
     with pytest.raises(ValueError, match="changed while they were read"):
-        rds_reads.read_training_snapshot(SnapshotEngine(short, short))
-    wrong_fraud = (3, 7, 5, 123456, 4)
+        rds_reads.read_training_snapshot(SnapshotEngine((4, 7, 1, 123456, 4)))
     with pytest.raises(ValueError, match="changed while they were read"):
-        rds_reads.read_training_snapshot(SnapshotEngine(wrong_fraud, wrong_fraud))
+        rds_reads.read_training_snapshot(SnapshotEngine((3, 7, 5, 123456, 4)))
