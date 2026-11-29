@@ -1,45 +1,61 @@
 # PBI #35 technical facts and citation sheet — 29 November 2026
 
 For SpiralSky’s update to the [aggregate-only provisional card][card]. Status
-uses the Steward GitHub snapshot generated at 02:14 UTC and checked at 04:20 UTC
-on 29 November, together with the pinned source below. The snapshot leaves #35,
-#18, #23 and #27 open. The figures here are historical validation aggregates.
+uses the Steward GitHub snapshot generated at 09:09 UTC and checked at 09:19 UTC
+on 29 November, together with the pinned PR #189 head `f036be671b052a5d015ec1e4da41315b543c8e1d`.
+The snapshot shows #18 closed and #15, #22, #23, #27, #29, #30, #34 and #35
+open. The measurements below are historical validation and rehearsal aggregates.
 
 ## Status correction and model identity
 
-- **Outdated text at card lines 52–54:** “A later shared-trial lookup could not
-  resolve the required binding. Acceptance for the team binding remains pending
-  review in PR #186.” Replace that status with: “PR #186 merged into dev at
-  `ab1ad26e`. D18-08 records that the historical Sprint 2 v1 package matched
-  all 101,190 ordered validation scores exactly and reproduced all 15
-  comparison aggregates. A separate team-registry metadata readback at
-  15:50:26 UTC on 28 November confirmed READY v1 and its historical source. #18 AC4’s
-  formal issue disposition remains separate from the merge and the technical
-  binding evidence and is unchecked in the snapshot.” The metadata readback
-  did not re-download or score the package, and the historical URI did not satisfy the newer exact logged-model
-  source/download check. The separate protected replay supplied scoring
-  evidence. [Base text][stale], [merge][merge], [D18-08][d18], [#18][18].
+- **#18 closure and historical binding.** The pending-review text at card
+  lines 52–54 is stale. PR #186 merged into dev at `ab1ad26e`. The closure
+  receipt records SpiralSky’s confirmation of the Sprint 2 HistGB v1 for #18
+  on 29 November and completed closure at 04:49:43 UTC. The current issue
+  has all six criteria checked, including AC4, and #123–#125 are closed.
+  D18-08 records exact parity on all 101,190 ordered validation scores and
+  reproduction of all 15 aggregates. A separate team-registry metadata
+  readback at 15:50:26 UTC on 28 November confirmed READY v1 and its historical
+  source. That readback covered metadata only, and the historical URI failed
+  the newer exact logged-model source/download check. The protected replay
+  supplied the scoring evidence for the historical binding.
+  [Base text][stale], [merge][merge], [D18-08][d18], [#18][18].
 - **Historical v1.** The Sprint 2 histogram gradient boosting artifact
   `fraud-candidate` v1 came from run `9c3a59771cf8499d92972f5c7873e280`,
   historical source `runs:/9c3a59771cf8499d92972f5c7873e280/model` and
   logged model `m-34712ed5add845fe838835bd2107ec47`. The 26 November
   read-only rerun elected that run on validation. [Run comparison][rerun],
   [D18-08][d18].
-- **Later reported v5.** On 28 November the teammate reported in D22-03
-  that the v2 recipe with order country and a 14-day training-weight half-life
-  was promoted to `fraud-candidate` v5 from run `b2bd3d5fa09c40eb8a0dc25494615377`.
-  It reports v6 as challenger and an alias rollback to v5 and reload. Its
-  validation result was 3,403 fraud caught at K, 5,550 at 2K and AP 0.4899.
-  This source is on the open PR #189 head. The second #15 review is still
-  pending in the report. The dated observations do not establish a continuous
-  alias history across verified targets or a current live alias.
-  [D22-03 recipe and results][d22], [registry report][v5], [#189][189].
-- **Qualified final champion is unverified.** PR #189 configures numeric v5,
-  `as_trained`, K = 250, X = SGD 13.36 and two prior orders as proposed #23
-  settings. The final route is disabled in the pinned configuration. A proposed
-  configuration and reported alias move leave the accepted selection, exact
-  READY artifact and completed final run open. [Proposed settings][settings],
-  [test lock][lock], [D23-01][d23], [#22][22], [#23][23].
+- **Reported registry v5.** D22-03 records that on 28 November the v2 recipe
+  with order country and a 14-day training-weight half-life was promoted to
+  `fraud-candidate` v5 from run `b2bd3d5fa09c40eb8a0dc25494615377`, fitted at
+  commit `7311e9c4a372b3663148899a4225ad7db3adafa6`. It caught 3,403 at K and
+  5,550 at 2K, with average precision (AP) 0.4899 on validation. The report
+  records v6 as challenger and a rollback to v5 and reload. D22-04 records
+  leaving those aliases in place pending joint review. These are dated
+  observations. The current live alias and final selection remain unverified.
+  [D22-03 recipe and results][d22], [registry report][v5], [D22-04][combined].
+- **D22-04 combined validation candidate.** The 29 November comparison used
+  the frozen #6 validation window at K = 250/day and seed 0, at clean
+  commit `aeb5f6c31f90650c1f460f8e36a507da696e8893` under team MLflow parent
+  `e9ad83378d174999a9b132fa2a44c7f6`. Its country-plus-recency baseline child
+  `88a2a587ffe34d5980c739f6d10f57a9` is a separate run from the v5 source
+  and reports the same 3,403 at K, 5,550 at 2K and AP 0.4899. The combined
+  child `319d13f11eb246e5b5ff625589d356fd` adds customer-history counts
+  and reports 3,625 at K, 5,933 at 2K and AP 0.5367. Its logged model
+  is `m-0fd928a247ea4369a3feb9d16215bbcd`. D22-04 records a
+  successful same-commit rerun and first place in a read-only validation
+  ranking. Its decision is to prepare and evaluate the candidate. Both
+  engineers still need to confirm the champion, scoring mode and freeze commit.
+  [D22-04][combined], [open PR #189][189], [#15][15], [#22][22].
+- **Frozen holdout and final comparison pending.** The pinned #23 settings
+  still specify numeric v5, `as_trained`, K = 250, X = SGD 13.36 and two
+  prior orders, with the final route disabled and test lock on. The accepted
+  final selection, READY artifact binding, freeze commit and completed
+  one-shot run remain open. The real #34 model-versus-rule comparison at K
+  and same-run impact results are still missing.
+  [Proposed settings][settings], [test lock][lock], [D23-01][d23],
+  [#23][23], [#34][34].
 
 ## Intended use, period and validation (AC1)
 
@@ -87,9 +103,12 @@ parity for those figures. [Approved PR #166 validation table][approved],
   same country and customer, with incomplete earlier history and unknown
   linkage affecting the cohort. D22-03 (26 Nov, updated 28 Nov) separately
   assumes placement-time availability of the order’s country for the
-  reported v5 recipe. Its recency weighting is for fitting only.
+  reported v5 recipe. Its recency weighting is for fitting only. D22-04
+  combines those inputs with D22-01’s prior-order and delayed-label counts,
+  which depend on retrospective customer linkage. Scoring-time linkage on
+  new unlabelled orders remains unconfirmed.
   [D4-01][timing], [D4-02][customers], [D4-03][linkage], [D18-01][loyalty],
-  [D22-03][d22].
+  [D22-03][d22], [D22-01][history], [D22-04][combined].
 - **Label meaning.** D4-05 (15 Nov) preserves the supplied definition:
   `is_fraud=1` means fraud and `is_fraud=0` means not fraud. An order
   without a matched label is unknown. [D4-05][meaning], [D6-01][split].
@@ -97,17 +116,27 @@ parity for those figures. [Approved PR #166 validation table][approved],
   reversals and completeness are unknown under D4-05. D4-04 (15 Nov) gives an
   unmeasured engineering assumption for historical label-derived inputs:
   use a valid, actually available prior label only when the prior order plus
-  30 calendar days is strictly earlier than the scoring order date. The
-  order-only recipes discussed here use no label-derived history. The #30
-  decision index and meeting slot supply no Operations confirmation.
-  [D4-05][meaning], [D4-04][delay], [#30 decision index][index],
-  [#30][30].
+  30 calendar days is strictly earlier than the scoring order date. The v1
+  and v5 recipes use no label-derived history. The D22-04 validation child
+  uses delayed-label history under that assumption.
+  [D4-05][meaning], [D4-04][delay], [D22-04][combined].
+- **#30 decision-log disposition.** The index points to the existing feature
+  timing and label decisions. D30-01 at the pinned #189 head names
+  Glowing6635 as Scrum Master and owner, and records why the Product Owner
+  chose Friday afternoons. Both engineers can bring fresh logged runs at the
+  end of their weekly work cycle before the next week starts. #30 remains
+  open, and the review-thread disposition and Operations confirmation remain
+  unverified.
+  [#30 decision index][index], [D30-01][meeting], [#30][30].
 - **Capacity.** D5-01 (23 Nov) records the Product Owner’s assumed 250 daily
   reviews across countries and the 500/day sensitivity. Actual capacity is
-  unconfirmed. A different confirmed K calls for rerunning candidate
-  comparisons at that capacity. [D5-01][capacity].
+  unconfirmed. Historical validation ranks orders at the assumed K, and the
+  rehearsal below measures pipeline elapsed time for two models. Analyst
+  throughput remains unmeasured. A different confirmed K calls for rerunning
+  candidate comparisons at that capacity. [D5-01][capacity], [rehearsal log][rehearsal].
 - **Labelled replay.** This is retrospective evaluation on supplied labels.
-  Practice batches are synthetic replays against a rebuilt rehearsal database.
+  Practice batches are synthetic replays. The rehearsal procedure calls for
+  rebuilding the rehearsal database.
   These exercises provide no demonstration of live order or label arrival.
   Earlier full-extract EDA included the final scoring period, so describe it
   as retrospectively frozen and source any prior formal comparison count from
@@ -124,13 +153,25 @@ parity for those figures. [Approved PR #166 validation table][approved],
   decide any action. Registry moves are separately reviewed and executed.
   [Dev preflight][preflight], [#175 fake-stage tests][175], [#27 runbook][batch],
   [registry report][v5], [model review][review].
-- **On-site timing.** D27-01 (20 Nov) budgets 25/30/15/85/15 seconds for the
-  five stages, plus 10 seconds of overhead. No qualifying set of three
-  successful invocation-to-exit runs has been verified in the reviewed
-  evidence. Each needs input row counts, stage timings, a rebuilt rehearsal
-  database, the #11 demo machine and demo-site network, and a total at or
-  below 180 seconds. A code path or local rehearsal cannot establish the
-  on-site condition. [D27-01][budget], [demo setup][demo], [#27][27].
+- **Historical rehearsal timing.** On 29 November, rehearsal 2 at `5492d85`
+  logged two models and reported 140.9 seconds total, 39.1 seconds below the
+  180-second target. The RDS training read took 35.9 seconds against its
+  15-second budget, an overrun of 20.9 seconds. Train and log took 80.5
+  seconds against 85. The other post-fix batch has no recorded timing.
+  This is one measured result for that two-model workload. Capacity for a
+  larger roster or a slower network remains unmeasured.
+  [Rehearsal log][rehearsal], [measured commit][speedup],
+  [two-model handover][handover], [#27 runbook][batch].
+- **On-site timing still open.** D27-01 budgets 25/30/15/85/15 seconds for the
+  five stages, plus 10 seconds for overhead. The history identifies a laptop
+  outside the AWS region. Its network name and a per-run rebuild confirmation
+  are unrecorded, and the timing write-up supplies no external
+  invocation-to-exit receipt or input row counts for that run. #27 still
+  requires three successful invocation-to-exit runs of 180 seconds or less,
+  with input counts and stage timings, each after rebuilding the rehearsal
+  database on the #11 demo machine and demo-site network. The #29 hotspot
+  rehearsal is also outstanding.
+  [Rehearsal log][rehearsal], [D27-01][budget], [demo setup][demo], [#27][27], [#29][29].
 - **Impact scope.** D34-01 defines exposure as summed flagged fraud order
   value and counts distinct loyal customers wrongly flagged at matched daily
   load. A final impact statement needs the same-run #34 results and paired
@@ -142,7 +183,7 @@ parity for those figures. [Approved PR #166 validation table][approved],
 | #35 criterion | Evidence still needed |
 | --- | --- |
 | AC1 — final period and comparison | Accepted final champion and #23 run ID and scoring date. Record the actual fit mode and fit bounds, frozen evaluation bounds, freeze SHA, and frozen K, X and loyalty policy. Supply model at full K, capped rule at K, and model matched to the rule’s daily counts. Record flags, fraud caught, catchable fraud, precision and recall for the full-K comparison, plus 2K sensitivity where logged. A genuine bound #23 aggregate can supply the at-K fields before #34 bootstrap. [#23 output contract][output] |
-| AC2 — final-model limits | Carry forward the sourced assumptions and the unverified on-site timing status. Reconcile the actual final model’s feature manifest, timing assumptions and operator steps with its accepted lineage. Replace assumptions only where supported by Operations or rehearsal evidence. [D4-01][timing], [D22-03][d22], [#30][30], [#27][27] |
+| AC2 — final-model limits | Carry forward the sourced assumptions, the two-model rehearsal scope and the outstanding on-site checks. Reconcile the actual final model’s feature manifest, timing assumptions and operator steps with its accepted lineage. Replace assumptions only where supported by Operations or qualifying rehearsal evidence. [D4-01][timing], [D22-03][d22], [D22-04][combined], [#30][30], [#27][27] |
 | AC3 — evidence for each limit | Link the actual final MLflow run for any final measured claim. Add a genuine #34 receipt only for claims relying on those impact results. Validation parity, PR code, and example settings supply evidence within their own scope. [D18-08][d18], [#23 output contract][output], [D34-01][impact] |
 | AC4 — final champion and actual update date | Record the accepted #22 candidate roster and selection, #15 review disposition, registry identity, exact READY numeric version, source run and immutable artifact binding to #23, and the date SpiralSky actually updates the aggregate-only card. The 29 November due date and the date of this sheet do not establish that the final card was updated. [#35][35], [#22][22], [#15][15], [model review][review], [#23][23] |
 
@@ -153,9 +194,11 @@ parity for those figures. [Approved PR #166 validation table][approved],
 [rerun]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/04d2b02548424b13d80673482350ee1b30766402/docs/evidence/15-champion-pick-k250.md#L3-L23
 [d22]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/docs/decision-log.md#L710-L770
 [v5]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/docs/decision-log.md#L765-L771
-[settings]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/config/final_test.toml#L1-L13
-[lock]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/config/time_split.toml#L1-L9
-[d23]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/docs/decision-log.md#L1052-L1077
+[combined]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/decision-log.md#L773-L785
+[history]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/decision-log.md#L661-L683
+[settings]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/config/final_test.toml#L1-L13
+[lock]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/config/time_split.toml#L1-L9
+[d23]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/decision-log.md#L1066-L1091
 [timing]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/decision-log.md#L19-L41
 [capacity]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/decision-log.md#L167-L173
 [split]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/decision-log.md#L175-L213
@@ -167,19 +210,24 @@ parity for those figures. [Approved PR #166 validation table][approved],
 [loyalty]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/decision-log.md#L605-L645
 [meaning]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/decision-log.md#L145-L156
 [delay]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/decision-log.md#L117-L143
-[index]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/docs/decision-log.md#L19-L39
-[batch]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/docs/runbook.md#L99-L117
+[index]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/decision-log.md#L19-L39
+[meeting]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/decision-log.md#L470-L474
+[batch]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/runbook.md#L99-L119
+[rehearsal]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/failure-log.md#L16-L30
+[speedup]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/commit/5492d85899e6b2f813ff210d7c5cb843dae41ddc
+[handover]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/handover.md#L16-L18
 [impact]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/2b0bbf2b9bbf9f3434f88872c741e9367fb4c42d/docs/decision-log.md#L251-L312
 [preflight]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/src/mlops_fraud_prediction_ca1/batch.py#L21-L45
 [review]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/model-review.md#L42-L80
-[budget]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/ab1ad26e59930db79a79a547d8067384567a3c07/docs/decision-log.md#L395-L418
-[demo]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/docs/runbook.md#L7-L15
-[output]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04/docs/final-test.md#L65-L78
+[budget]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/decision-log.md#L429-L452
+[demo]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/runbook.md#L7-L15
+[output]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/f036be671b052a5d015ec1e4da41315b543c8e1d/docs/final-test.md#L65-L78
 [18]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/18
 [22]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/22
 [23]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/23
 [24]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/24
 [27]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/27
+[29]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/29
 [30]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/30
 [34]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/34
 [35]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/35
