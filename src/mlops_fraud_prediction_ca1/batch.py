@@ -1,17 +1,18 @@
 """The one-command batch pipeline (issue #27): load a batch, retrain and report, within 3 minutes.
 
-`uv run run-batch <customers URL> <orders URL> <labels URL>` needs no other input.
+`uv run run-batch <customers URL> <orders URL> <labels URL>` uses the frozen
+comparison inputs configured in the environment (see docs/retraining.md).
 Before any work it prints the database and MLflow experiment it will use, and a new
 `etl_run_id` that tags every MLflow run it logs. It then runs five stages in order,
 printing each one's wall-clock time against its budget in D27-01 of
 docs/decision-log.md:
 
-1. Fetch and validate: `batch_files.read_batch`.
+1. Fetch and validate: verify the selected mode, frozen validation export and
+   champion pins, then download and check the three batch files.
 2. Clean and load: count each table's rows, then `loading.load_batch`.
-3. Read training data: the labelled training snapshot and validation window,
-   through `rds_reads.read_training_snapshot` and `rds_reads.read_labelled_orders`.
+3. Read training data: one labelled snapshot via `rds_reads.read_training_snapshot`.
 4. Train and log: every candidate in `retrain.team_evaluation_inputs`, evaluated against
-   the registered `fraud-candidate@champion` through `retrain.retrain` and `training.train`.
+   the pinned registered champion through `retrain.retrain` and `training.train`.
 5. Report: each table's rows before and after, the MLflow runs logged with this
    `etl_run_id`, and a link that lists them on the MLflow server.
 
@@ -39,7 +40,6 @@ import mlflow
 import mlflow.artifacts
 import mlflow.sklearn
 import pandas as pd
-from mlflow import MlflowClient
 from mlflow.exceptions import MlflowException
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -47,9 +47,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from .batch_files import BatchError, read_batch
 from .config import SettingError, Settings, create_db_engine, load_settings
 from .loading import load_batch
-from .rds_reads import read_labelled_orders, read_training_snapshot
-from .retrain import champion_needs_history, retrain, team_evaluation_inputs
-from .splitting import split_orders
+from .rds_reads import read_training_snapshot
+from .retrain import PreparedRelease, champion_needs_history, prepare_release, retrain
+from .retrain_inputs import build_inputs
+from .splitting import load_policy, split_orders
 from .top_k import K
 from .training import score_labelled_rows, train
 
@@ -92,7 +93,15 @@ def _csv_url(value: str) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
+    )
+    parser.add_argument(
+        "--mode", choices=("evaluation", "release"), default="evaluation"
+    )
+    parser.add_argument(
+        "--final-test-run-id", help="Completed #23 MLflow run for release mode"
+    )
     for table in ("customers", "orders", "labels"):
         parser.add_argument(
             f"{table}_url", type=_csv_url, help=f"URL of the {table} CSV"
@@ -101,6 +110,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args, extra = parser.parse_known_args(argv)
     if extra:
         parser.error("expected exactly three CSV URLs")
+    if args.mode == "release" and not args.final_test_run_id:
+        parser.error("--mode release requires --final-test-run-id")
+    if args.mode == "evaluation" and args.final_test_run_id is not None:
+        parser.error("--final-test-run-id requires --mode release")
 
     try:
         settings = load_settings()
@@ -126,6 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             settings,
             (args.customers_url, args.orders_url, args.labels_url),
             etl_run_id,
+            final_test_run_id=args.final_test_run_id,
         )
     except (BatchError, SQLAlchemyError, MlflowException, ValueError) as error:
         sys.stderr.write(f"Batch stopped: {error}\n")
@@ -160,10 +174,10 @@ def warm_cache(argv: Sequence[str] | None = None) -> int:
     sys.stdout.reconfigure(errors="replace")
     engine = create_db_engine(settings)
     try:
+        mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
         rows, _ = read_training_snapshot(engine, cache_dir=cache_dir)
         sys.stdout.write(f"Training rows from the {rows.attrs['source']}\n")
-        _labelled_orders(engine, "validation")
-        _load_champion(settings)
+        _pinned_inputs()
     except (SQLAlchemyError, MlflowException, ValueError) as error:
         sys.stderr.write(f"Warm-up stopped: {error}\n")
         return 1
@@ -174,9 +188,25 @@ def warm_cache(argv: Sequence[str] | None = None) -> int:
 
 
 def _run(
-    engine: Engine, settings: Settings, urls: tuple[str, str, str], etl_run_id: str
+    engine: Engine,
+    settings: Settings,
+    urls: tuple[str, str, str],
+    etl_run_id: str,
+    *,
+    final_test_run_id: str | None = None,
 ) -> None:
     with _stage("Fetch and validate"):
+        if mlflow.active_run() is not None or os.environ.get("MLFLOW_RUN_ID"):
+            raise ValueError("Run-batch requires a fresh MLflow run for each fit.")
+        mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+        if final_test_run_id is None:
+            if not load_policy().test_locked:
+                raise ValueError(
+                    "Batch evaluation requires the #6 test holdout to be locked."
+                )
+            inputs = _pinned_inputs()
+        else:
+            inputs = prepare_release(_pinned_inputs, final_test_run_id)
         batch = read_batch(*urls, timeout=_DOWNLOAD_TIMEOUT)
     sys.stdout.write(
         f"Batch {batch.batch_id}: {len(batch.customers)} customers,"
@@ -185,33 +215,28 @@ def _run(
     with _stage("Clean and load"):
         before = _count_rows(engine)
         load_batch(engine, batch)
-    # The reads are independent, and each waits mostly on the network. The champion
-    # needs only the validation rows when it has no history features, so it is loaded
-    # and scored while the training window is still being checked.
-    with _stage("Read training data"), ThreadPoolExecutor(3) as pool:
-        training_read = pool.submit(
-            read_training_snapshot, engine, cache_dir=_training_cache_dir()
-        )
-        validation_read = pool.submit(_labelled_orders, engine, "validation")
-        champion_load = pool.submit(_load_champion, settings)
-        validation_rows = validation_read.result()
-        champion_run_id, champion_model = champion_load.result()
+    # The champion needs only the validation rows when it has no history features, so
+    # it is scored while the training window is still being checked.
+    with _stage("Read training data"), ThreadPoolExecutor(1) as pool:
         champion_report = None
-        if not champion_needs_history(champion_model):
-            champion_report = _score_champion_early(champion_model, validation_rows)
-        train_snapshot = training_read.result()
+        if isinstance(inputs, PreparedRelease):
+            train_snapshot = inputs.read_snapshot(engine)
+        else:
+            training_read = pool.submit(
+                read_training_snapshot, engine, cache_dir=_training_cache_dir()
+            )
+            if not champion_needs_history(inputs.champion_model):
+                champion_report = _score_champion_early(
+                    inputs.champion_model, inputs.validation_rows
+                )
+            train_snapshot = training_read.result()
     source = train_snapshot[0].attrs.get("source")
     if source:
         seconds = train_snapshot[0].attrs.get("fingerprint_seconds")
         timing = "" if seconds is None else f", fingerprint {seconds:.1f} s"
         sys.stdout.write(f"Training rows from the {source}{timing}\n")
     with _stage("Train and log"):
-        inputs = team_evaluation_inputs(
-            validation_rows,
-            champion_run_id=champion_run_id,
-            champion_model=champion_model,
-            k=K,
-        )
+        mlflow.set_experiment(settings.mlflow_experiment_name)
         # Keep the etl_run_id tag on every run: the report counts and links runs by it.
         report = retrain(
             inputs,
@@ -268,6 +293,26 @@ def _count_rows(engine: Engine) -> dict[str, int]:
         }
 
 
+def _champion_loader():
+    """The loader `build_inputs` uses for the pinned champion version. A saved copy is
+    used only when its version, source and run still match the registry's, and its
+    files still match the digest saved with it. Otherwise the model is downloaded, and
+    the copy is replaced. A registered version never changes, so the copy cannot go
+    stale, and a problem with it only means a normal download."""
+    cache_dir = _training_cache_dir()
+
+    def load(version):
+        model, source = _champion_model(version, cache_dir)
+        sys.stdout.write(f"Champion model from the {source}\n")
+        return model
+
+    return load
+
+
+def _pinned_inputs():
+    return build_inputs(load_champion=_champion_loader())
+
+
 def _score_champion_early(champion_model: object, validation_rows: pd.DataFrame):
     """Score the champion on the validation rows exactly as `retrain` would."""
     validation, _ = split_orders(validation_rows, purpose="validation")
@@ -278,23 +323,6 @@ def _is_remote(tracking_uri: str) -> bool:
     """Whether MLflow is a server over the network, where the candidates are trained at
     the same time. A local store is not safe for that, and has no delay to hide."""
     return tracking_uri.lower().startswith(("http://", "https://"))
-
-
-def _load_champion(settings: Settings) -> tuple[str, object]:
-    """Load `fraud-candidate@champion` and its source run ID from the configured server.
-
-    The alias is always read from the server. A saved copy of the model is used only
-    when its version, source and run still match what the alias points at now, and
-    its files still match the digest saved with it. Otherwise the model is downloaded,
-    and the copy is replaced. A registered version never changes, so the copy cannot
-    go stale, and a problem with it only means a normal download.
-    """
-    mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
-    mlflow.set_experiment(settings.mlflow_experiment_name)
-    version = MlflowClient().get_model_version_by_alias("fraud-candidate", "champion")
-    model, source = _champion_model(version, _training_cache_dir())
-    sys.stdout.write(f"Champion model from the {source}\n")
-    return version.run_id or f"fraud-candidate-v{version.version}", model
 
 
 def _folder_digest(folder: Path) -> str:
@@ -333,20 +361,6 @@ def _champion_model(version, cache_dir: Path | None) -> tuple[object, str]:
     except Exception:  # noqa: BLE001 - the batch goes on without a saved copy
         shutil.rmtree(folder, ignore_errors=True)
         return mlflow.sklearn.load_model(uri), "server"
-
-
-def _labelled_orders(engine: Engine, purpose: str) -> pd.DataFrame:
-    rows = read_labelled_orders(
-        engine,
-        purpose=purpose,
-        include_customers=False,
-        cache_dir=_training_cache_dir(),
-    )
-    source = rows.attrs.get("source")
-    if source:
-        sys.stdout.write(f"{purpose.capitalize()} rows from the {source}\n")
-    # The harness needs a 0 or 1 label; None means the source label was neither.
-    return rows[rows["is_fraud"].notna()]
 
 
 if __name__ == "__main__":
