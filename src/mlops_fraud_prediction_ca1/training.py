@@ -42,6 +42,10 @@ from dotenv import load_dotenv
 from sklearn.base import clone
 
 from mlops_fraud_prediction_ca1.cleaning import CLEANING_POLICY_VERSION, clean_frame
+from mlops_fraud_prediction_ca1.customer_history import (
+    HISTORY_COLUMNS,
+    customer_history_features,
+)
 from mlops_fraud_prediction_ca1.data import load_base_data
 from mlops_fraud_prediction_ca1.feature_pipeline import FEATURE_GROUPS, build_pipeline
 from mlops_fraud_prediction_ca1.leakage import (
@@ -194,6 +198,22 @@ def _with_country(keys: pd.DataFrame, features: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def _with_history(
+    keys: pd.DataFrame, features: pd.DataFrame, labelled_history: pd.DataFrame
+) -> pd.DataFrame:
+    # SQL and CSV readers can infer different key dtypes. Use the same literal
+    # strings for both sides of the source recipe's as-of join.
+    def normalize(rows: pd.DataFrame) -> pd.DataFrame:
+        country = rows["country_code"].astype("string")
+        customer = rows["customer_id"].astype("string")
+        return rows.assign(
+            country_code=country, customer_id=customer.mask(customer.eq(""))
+        )
+
+    counts = customer_history_features(normalize(keys), normalize(labelled_history))
+    return pd.concat([features, counts], axis=1)
+
+
 def _recency_weights(order_dates: pd.Series, half_life_days: float) -> np.ndarray:
     """Weight each training order relative to the latest eligible training date."""
     if (
@@ -222,6 +242,7 @@ def fit_and_score(
     labelled_windows: tuple[pd.DataFrame, pd.DataFrame] | None = None,
     country_input: bool = False,
     recency_half_life_days: float | None = None,
+    history: bool = False,
 ) -> FitResult:
     """Fit `estimator` on the training window and evaluate it on the validation window.
 
@@ -238,6 +259,8 @@ def fit_and_score(
     has; with `None`, the estimator keeps its own. `k` is the daily review capacity for
     the top-K evaluator, set before any result is seen. With D22-03, the order's country
     can be included as a categorical feature. Recency weights apply only to training.
+    D22-01 history counts use only the training window for fit and the training and
+    frozen validation windows for validation, subject to strict dates and label delay.
     """
     if (data_dir is None) == (labelled_windows is None):
         raise ValueError(
@@ -267,6 +290,13 @@ def fit_and_score(
     if country_input:
         train_x = _with_country(train_keys, train_x)
         validation_x = _with_country(validation_keys, validation_x)
+    if history:
+        train_x = _with_history(train_keys, train_x, train_keys)
+        validation_x = _with_history(
+            validation_keys,
+            validation_x,
+            pd.concat([train_keys, validation_keys], ignore_index=True),
+        )
     check_feature_columns(train_x)
     fit_params = {}
     if recency_half_life_days is not None:
@@ -280,9 +310,8 @@ def fit_and_score(
     start = time.perf_counter()
     estimator.fit(train_x, train_keys.is_fraud, **fit_params)
     fit_seconds = time.perf_counter() - start
-    report = evaluate_top_k(
-        validation_keys, estimator.predict_proba(validation_x)[:, 1], k
-    )
+    scores = estimator.predict_proba(validation_x)[:, 1]
+    report = evaluate_top_k(validation_keys, scores, k)
     customer_keys = ["country_code", "customer_id"]
     seen = pd.MultiIndex.from_frame(train_keys[customer_keys].astype(str))
     overlap = validation_keys.customer_id.notna() & pd.MultiIndex.from_frame(
@@ -308,6 +337,7 @@ def train(
     labelled_windows: tuple[pd.DataFrame, pd.DataFrame] | None = None,
     country_input: bool = False,
     recency_half_life_days: float | None = None,
+    history: bool = False,
     tags: dict[str, str] | None = None,
     extra_metrics: Callable[[FitResult], dict[str, float]] | None = None,
     max_model_size_bytes: int | None = None,
@@ -344,6 +374,7 @@ def train(
         labelled_windows=labelled_windows,
         country_input=country_input,
         recency_half_life_days=recency_half_life_days,
+        history=history,
     )
     data = (
         dataset_hashes(data_dir)
@@ -401,6 +432,7 @@ def train(
                 "exploratory": exploratory,
                 "country_input": country_input,
                 "recency_half_life_days": recency_half_life_days,
+                **({"history_features": True} if history else {}),
                 "label_delay_days": ASSUMED_LABEL_DELAY_DAYS,
                 "cleaning_policy_version": CLEANING_POLICY_VERSION,
                 **{name: getattr(policy, name).isoformat() for name in _CUTOFFS},
@@ -426,16 +458,31 @@ def train(
     return run.info.run_id, result
 
 
-def score_labelled_rows(estimator, rows: pd.DataFrame, *, k: int) -> TopKReport:
+def score_labelled_rows(
+    estimator,
+    rows: pd.DataFrame,
+    *,
+    k: int,
+    training_history: pd.DataFrame | None = None,
+) -> TopKReport:
     """Score labelled order rows with a fitted model and evaluate them at K and 2K.
 
     `rows` are as for `fit_and_score`'s `labelled_windows`, so a model fitted elsewhere,
     such as the champion, is scored on the order features it was fitted with.
+    For offline D22-01 validation replay, supply the original eligible labelled
+    training snapshot as `training_history` and the full frozen cohort as `rows`.
+    Callers must supply the same two authorized windows used in the fit.
     """
     keys, features = _labelled_inputs(rows)
     columns = list(getattr(estimator, "feature_names_in_", features.columns))
     if "country_code" in columns:
         features = _with_country(keys, features)
+    if training_history is not None and set(HISTORY_COLUMNS) <= set(columns):
+        features = _with_history(
+            keys,
+            features,
+            pd.concat([training_history[_KEYS], keys], ignore_index=True),
+        )
     if missing := sorted(set(columns) - set(features.columns)):
         raise ValueError(
             f"Frozen validation cannot supply fitted model features: {missing}."
@@ -531,6 +578,7 @@ def rerun(run_id: str, data_dir: str | Path) -> dict:
         exploratory=params["exploratory"] == "True",
         country_input=params.get("country_input") == "True",
         recency_half_life_days=None if half_life == "None" else float(half_life),
+        history=params.get("history_features") == "True",
     )
     caught, logged_caught = (
         result.report.at_k.fraud_caught,

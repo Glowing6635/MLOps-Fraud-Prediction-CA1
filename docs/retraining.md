@@ -29,6 +29,7 @@ commands use the configured MLflow experiment and the following environment or
 | `RETRAIN_VALIDATION_SHA256` | SHA-256 of the approved CSV bytes, recorded when the export is frozen. The same file and row order must be supplied for repeats. |
 | `RETRAIN_CHAMPION_MODEL_NAME`, `RETRAIN_CHAMPION_MODEL_VERSION` | Trusted #15 registry name and exact numeric version, resolved during approval. |
 | `RETRAIN_CHAMPION_RUN_ID` | Exact MLflow source run ID for that version. The factory checks that the version belongs to the specified run and has registry status `READY` before loading and checking the fitted artifact. |
+| `RETRAIN_ROSTER_TOML` | Optional path to a trusted roster TOML for a local synthetic rehearsal. Unset selects the default four-model roster. |
 
 Use an approved export matching the champion comparison cohort. The #20 reader
 with `purpose="validation"` can supply cleaned rows for an export where the
@@ -49,7 +50,7 @@ The standalone command generates an `etl_run_id` unless given
 `run_evaluation_mode`.
 Run names have the form `<model>-<batch_id>-<etl_run_id>`.
 
-The factory returns `EvaluationInputs` with the result of `load_roster()`,
+The factory returns `EvaluationInputs` with the selected TOML roster,
 the frozen #6 validation frame, D5-01's K = 250 and the fitted #15 champion and
 run ID. A fitted champion can take the four order features and the order's
 country when present in its fitted feature names. A champion needing customer
@@ -108,11 +109,7 @@ Customer country and identifiers stay out of the inputs.
 
 The disposable run exercises both recipes. Actual v6 artifact binding to the
 approved champion comparison, formal #15 review and a timed #27 rehearsal
-covering the late entry are still open. SpiralSky's D22-01 boosted-trees
-history v2 is a separate locally logged recipe. It needs team run provenance
-and qualification of point-in-time order/customer linkage and the three
-strictly prior history counts, including two using the 30-day label delay.
-This roster does not dispatch it. Team confirmation of the complete
+covering the late entry are still open. Team confirmation of the complete
 engineer and #22 model roster remains open.
 
 Before using release mode, record #23's final evaluation and obtain approval
@@ -127,6 +124,51 @@ champion for its comparison on the frozen validation rows and leaves the #23
 results and registry state intact. The comparison cannot support promotion. The run stops if the
 requested batch has no eligible rows. See [D25-02](decision-log.md#d25-02-release-mode-retraining-and-its-in-sample-scores).
 
+## Dated D22-01 rehearsal roster
+
+With disposable synthetic database and MLflow settings, a pinned READY local
+champion, and the synthetic validation CSV and its digest configured, run:
+
+```sh
+RETRAIN_ROSTER_TOML=config/retrain_roster_rehearsal_2026-11-29.toml \
+  uv run --locked --offline run-batch "$CUSTOMERS_URL" "$ORDERS_URL" "$LABELS_URL"
+```
+
+This roster records a 29 November 2026 local entry under
+`spiralsky-boosted-trees-delayed-history`. It repeats the default four recipes
+and adds SpiralSky's D22-01 using `boosted_trees_model()`, seed 0, unweighted fit
+and the four order inputs plus three history counts. Glowing6635's two D22-03
+variants keep their own names and recipes. The proposed combined v7 is outside
+this roster. See [D25-05](decision-log.md#d25-05-local-rehearsal-of-spiralskys-delayed-history-recipe)
+for the source commits and historical run evidence.
+
+The shared snapshot supplies one cleaned, validly dated and labelled row per
+`(country_code, order_id)` in the #6 training window. D22-01 groups rows by
+`(country_code, customer_id)`. For each order, `n_prior_orders` counts eligible
+history orders strictly before its calendar date. `n_prior_labelled_30d` counts
+those strictly more than 30 days earlier and `n_prior_fraud_30d` counts the fraud
+labels among those. Missing customer IDs yield zeros in the feature calculation.
+The ordinary loader and validation export still enforce their own key checks.
+Dates and identifiers stay out of the fitted feature columns.
+
+Fit history comes only from the prevalidation snapshot. Validation history
+uses that same snapshot plus strictly earlier orders in the approved frozen
+validation export, with the same delay for labels. This reproduces the D22-01
+retrospective rule over available labelled orders. It assumes a 30-day label
+delay and does not establish real label arrival times, complete placement-time
+order history or point-in-time identity linkage. The holdout stays locked,
+and this recipe is limited to evaluation mode.
+
+To replay the saved model offline, call
+`score_labelled_rows(model, frozen_rows, k=250, training_history=eligible_rows)`
+with the original eligible training rows and the complete frozen validation
+cohort. The replay uses the same feature calculation. The standalone
+`train rerun` command handles base-file runs and cannot reconstruct an earlier
+batch snapshot. The ordinary champion comparison does not supply history to
+a champion expecting this recipe. Scoring-time input, team-store run IDs,
+the second review, the human freeze and official #22/#25 evidence remain
+separate acceptance dependencies.
+
 ## Shared training harness
 
 The command passes the two labelled windows directly to the harness, without
@@ -136,7 +178,8 @@ and records `batch_id`, `etl_run_id`, `champion_run_id`, `validation_sha256`,
 overrides use `model_params`, and counts and comparisons are metrics. The
 harness converts decimal order values to numbers, preserves a stored
 estimator random state when the seed is omitted, and logs `country_input`
-and `recency_half_life_days` as recipe parameters. It reports models over 50,000,000 bytes
+and `recency_half_life_days` as recipe parameters. A D22-01 run also logs
+`history_features=True` and the shared label-delay setting. It reports models over 50,000,000 bytes
 as candidate failures before artifact upload.
 
 ## Offline rehearsal

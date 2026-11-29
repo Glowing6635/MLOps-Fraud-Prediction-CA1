@@ -24,7 +24,7 @@ def load_roster(
     if set(settings) != {"engineers", "models"}:
         raise ValueError("Expected only `engineers` and `models` in the roster file.")
     required = {"name", "owner", "factory", "params"}
-    optional = {"country_input", "recency_half_life_days"}
+    optional = {"country_input", "recency_half_life_days", "history_features"}
     specs = []
     for entry in settings["models"]:
         if not required <= entry.keys() <= required | optional:
@@ -47,6 +47,13 @@ def load_roster(
             or half_life <= 0
         ):
             raise ValueError("recency_half_life_days must be a positive finite number.")
+        history_features = entry.get("history_features", False)
+        if not isinstance(history_features, bool):
+            raise TypeError("history_features must be a boolean.")
+        if history_features and (
+            factory != "boosted_trees_model" or country_input or half_life is not None
+        ):
+            raise ValueError("D22-01 uses boosted trees without country or recency.")
         specs.append(
             ModelSpec(
                 entry["name"],
@@ -55,6 +62,7 @@ def load_roster(
                 entry["params"],
                 country_input=country_input,
                 recency_half_life_days=half_life,
+                history_features=history_features,
             )
         )
     engineers = list(settings["engineers"])

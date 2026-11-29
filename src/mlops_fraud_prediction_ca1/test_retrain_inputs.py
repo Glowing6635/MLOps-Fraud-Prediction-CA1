@@ -126,3 +126,34 @@ def test_factory_binds_ready_champion_by_numeric_version(validation, monkeypatch
     inputs = retrain_inputs.build_inputs()
     assert inputs.champion_run_id == _RUN_ID
     assert inputs.champion_model is champion
+
+
+def test_dated_rehearsal_roster_extends_frozen_recipes(validation, monkeypatch):
+    from mlops_fraud_prediction_ca1.retrain_roster import DEFAULT_PATH, load_roster
+
+    champion = DummyClassifier().fit([[0], [1]], [0, 1])
+    version = SimpleNamespace(run_id=_RUN_ID, status="READY")
+    monkeypatch.setattr(
+        retrain_inputs,
+        "MlflowClient",
+        lambda: SimpleNamespace(get_model_version=lambda *_: version),
+    )
+    monkeypatch.setattr(retrain_inputs.mlflow.sklearn, "load_model", lambda _: champion)
+    monkeypatch.delenv("RETRAIN_ROSTER_TOML", raising=False)
+
+    default = retrain_inputs.build_inputs()
+    rehearsal_path = DEFAULT_PATH.with_name("retrain_roster_rehearsal_2026-11-29.toml")
+    monkeypatch.setenv("RETRAIN_ROSTER_TOML", str(rehearsal_path))
+    rehearsal = retrain_inputs.build_inputs()
+
+    assert (default.engineers, default.models) == load_roster()
+    assert rehearsal.engineers == default.engineers
+    assert rehearsal.models[:-1] == default.models
+    recipe = rehearsal.models[-1]
+    assert recipe.name == "spiralsky-boosted-trees-delayed-history"
+    assert recipe.owner == "spiralsky"
+    assert recipe.history_features
+    assert recipe.country_input is False
+    assert recipe.recency_half_life_days is None
+    assert recipe.build().set_params(**recipe.params)[-1].random_state == 0
+    assert rehearsal.champion_model is default.champion_model

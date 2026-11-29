@@ -476,6 +476,32 @@ Recorded 2026-11-26 for [per-batch retraining (#25)](https://github.com/Glowing6
   database. The #15 model custodian owns approval and verification of champion
   lineage. The readiness check does not confer that approval.
 
+## D25-05: Local rehearsal of SpiralSky's delayed-history recipe
+
+- Recorded: 2026-11-29. Accountable engineer: SpiralSky. Scope: #25's locked
+  synthetic evaluation path. The dated rehearsal TOML adds a distinct
+  `spiralsky-boosted-trees-delayed-history` entry. The default roster keeps the
+  four recipes at `14afd3bf131391e9562f583dc1467f25e5ef2b76`.
+- Source: SpiralSky's D22-01 on `feature/spiralsky/pbi-22-v2-diagnosis` at
+  `579ded8fdf0547be19bcbdd8eb57c68a2c7075c5`.
+  `b7ed2379f1c8a8c39cc00296d16d5b05f67108e6` implements the counts,
+  `688f1753eeb134f516aa71beca7605961ecbb2d6` wires the comparison fit and
+  score, and `b2070926d98c3bcfbf27dd3d09b221b615cbf839` extends its checks.
+  The pinned [SpiralSky run note](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/579ded8fdf0547be19bcbdd8eb57c68a2c7075c5/docs/model-v2-run.md)
+  reports a local SQLite result of 3,042 fraud caught at K = 250 and AP 0.4239,
+  seed 0. This is historical recipe evidence. The local entry has no
+  accepted team-store binding.
+- Scope of comparison: fit on the shared eligible prevalidation rows.
+  Validation uses the same snapshot and preceding frozen validation orders,
+  grouped by country and customer with strictly earlier dates and labels more
+  than 30 days old. Neither country nor customer ID enters the estimator.
+  The fitted-model replay requires the original two labelled windows.
+  Glowing6635's D22-03 country and training-only recency decisions are recorded
+  in D25-03. Combined v7 is outside this decision.
+- Qualification remains open for point-in-time scoring inputs, team #22 run
+  lineage, second #15 review and a human freeze. This entry grants no release,
+  promotion, or change to #6 or #23.
+
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.

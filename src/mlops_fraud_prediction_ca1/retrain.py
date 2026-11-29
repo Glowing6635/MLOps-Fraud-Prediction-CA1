@@ -27,6 +27,7 @@ class ModelSpec:
     params: Mapping[str, object] = field(default_factory=dict)
     country_input: bool = False
     recency_half_life_days: float | None = None
+    history_features: bool = False
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,8 @@ def retrain(
         raise ValueError(f"Unknown retraining mode: {mode}")
     release = mode == "release"
     validate_manifest(inputs.models, inputs.engineers)
+    if release and any(spec.history_features for spec in inputs.models):
+        raise ValueError("The D22-01 rehearsal recipe requires evaluation mode.")
     validation, split = split_orders(inputs.validation_rows, purpose="validation")
     if (
         (not release and not split["test_locked"])
@@ -146,6 +149,8 @@ def retrain(
                 recipe["country_input"] = True
             if spec.recency_half_life_days is not None:
                 recipe["recency_half_life_days"] = spec.recency_half_life_days
+            if spec.history_features:
+                recipe["history"] = True
             run_id, result = train_candidate(
                 estimator,
                 k=inputs.k,

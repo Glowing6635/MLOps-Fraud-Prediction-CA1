@@ -12,7 +12,7 @@ from mlflow import MlflowClient
 from sklearn.utils.validation import check_is_fitted
 
 from .retrain import EvaluationInputs
-from .retrain_roster import load_roster
+from .retrain_roster import DEFAULT_PATH, load_roster
 from .splitting import split_orders
 from .training import ORDER_FEATURE_COLUMNS, K
 
@@ -80,7 +80,8 @@ def build_inputs() -> EvaluationInputs:
     if not re.fullmatch(r"[0-9a-f]{32}", run_id):
         raise ValueError("RETRAIN_CHAMPION_RUN_ID must be an MLflow run ID.")
 
-    engineers, models = load_roster()
+    roster_path = os.environ.get("RETRAIN_ROSTER_TOML", "").strip()
+    engineers, models = load_roster(roster_path or DEFAULT_PATH)
     validation = _validation_export(validation_path, expected_sha256)
     version = MlflowClient().get_model_version(model_name, model_version)
     if version.run_id != run_id:
