@@ -81,7 +81,7 @@ MLFLOW_TEAM_REDEPLOY=1 EB_ENV_NAME=mlflow SSM_PREFIX=/mlflow/ ./deploy.sh sp-buy
 | --- | --- |
 | Application and environment | `mlflow-server` and explicit `EB_ENV_NAME` |
 | Parameter Store path | Explicit `SSM_PREFIX`. Use `/mlflow-<env>/` for disposable deployments. |
-| Disposable instance group | Dedicated `DB_CLIENT_SG` attached on creation |
+| Disposable instance group | Dedicated `DB_CLIENT_SG` attached in its VPC and available default-for-AZ subnets |
 | Region | `us-east-1` (override with `AWS_DEFAULT_REGION` to match the resources and image) |
 | Platform and capacity | Docker, single instance, `t3.small` (2 GB) |
 | Service role and instance profile | Existing sandbox `LabRole` and `LabInstanceProfile` |
@@ -92,7 +92,13 @@ On creation, the script supplies all seven [MLflow settings](README.md#settings)
 through an EB saved configuration. It gives `eb create --cfg` the logical
 template name and removes the local saved configuration on exit. Beanstalk
 pulls the image from ECR and resolves the four parameter references for the
-container.
+container. On creation, the script resolves the DB client's security group
+in the deployment region and sets `VPCId`, `Subnets`, and
+`AssociatePublicIpAddress` in the
+[Beanstalk VPC namespace](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/command-options-general.html#command-options-general-ec2vpc).
+The sandbox session needs `ec2:DescribeSecurityGroups` and
+`ec2:DescribeSubnets`. Launch stops if the VPC or its available default-for-AZ
+subnets cannot be resolved.
 
 For a disposable redeploy, reuse the same target variables and omit `--create-only`. Before running
 `eb deploy`, the script checks the CNAME and uses the AWS CLI to verify the
@@ -126,10 +132,21 @@ Use the team's Learner Lab in `us-east-1` and the published image in
 Confirm the lab owner authorizes temporary DB ingress and teardown of your
 disposable environment. Allow 18 minutes for create and at least 15 for cleanup.
 
-**0. Choose the target.** Use Bash, AWS CLI v2, EB CLI 3.27.5, Python 3,
-`uv`, curl and Oracle MySQL with `VERIFY_IDENTITY`. Install the pinned EB
-CLI with `uv tool install --python 3.12 awsebcli==3.27.5` if needed. On
-Windows use Git Bash or WSL ([PowerShell AWS commands](#windows-powershell-equivalents)).
+**0. Choose the target.** Use Bash, AWS CLI v2, EB CLI 3.27.5, Python 3.12,
+`uv`, curl and either the Oracle MySQL client or Docker running Linux
+containers. On Windows use Git Bash or WSL
+([PowerShell AWS commands](#windows-powershell-equivalents)). In Git Bash use
+the native Windows CLI tools. In WSL install the Linux CLI tools in the
+distribution and enable Docker Desktop integration there if using Docker.
+
+Run `uv python install 3.12` to install a managed interpreter. The preflight
+selects and runs that executable directly, which bypasses the Windows Store
+`python3` alias. Install the pinned EB CLI with
+`uv tool install --python 3.12 awsebcli==3.27.5` if needed. Check that
+`aws --version`, `eb --version`, and `mysql --version` or `docker info`
+work in the same Bash session. In native Git Bash use a private `TMPDIR`
+whose Windows ACL restricts access to your account for the step 3 files.
+
 Ask the lab custodian for the current `fraud-db` `db.env` locator
 through the team's private credential channel. Get the approved account and
 attached RDS security group ID at the same time. Keep `db.env` outside Git.
@@ -152,7 +169,18 @@ if [[ ${OSTYPE:-} == msys* ]]; then export MSYS2_ARG_CONV_EXCL='*'; fi
 lab_region=$AWS_DEFAULT_REGION
 rds_instance_id=fraud-db
 operator=dev
-suffix=$(python3 -c 'import secrets; print(secrets.token_hex(4))')
+unset trial_python
+if trial_python=$(uv python find --managed-python --system 3.12); then
+  trial_python=${trial_python%$'\r'}
+  if [[ ${OSTYPE:-} == msys* ]]; then trial_python=$(cygpath -u "$trial_python"); fi
+fi
+if [[ -n ${trial_python:-} ]] &&
+   "$trial_python" -c 'import json, secrets, sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
+  suffix=$("$trial_python" -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(4))')
+else
+  printf 'Install Python 3.12 with uv and rerun step 0.\n' >&2
+  suffix=
+fi
 ENV_NAME="p26-${operator}-${suffix}"
 CNAME_PREFIX="${ENV_NAME}-${lab_account_id:-}"
 ARTIFACT_BUCKET="mlflow-${CNAME_PREFIX}"
@@ -186,7 +214,7 @@ check_target() {
   fi
   [[ $lab_region == us-east-1 && $rds_sg_id =~ ^sg-[0-9a-f]+$ ]] || return 1
   account=$(aws sts get-caller-identity --region "$lab_region" --query Account --output text) || return
-  [[ $account == "$lab_account_id" ]] || return 1
+  [[ ${account%$'\r'} == "$lab_account_id" ]] || return 1
   team_uri=$(aws elasticbeanstalk describe-configuration-settings \
     --region "$lab_region" --application-name mlflow-server --environment-name mlflow \
     --query "ConfigurationSettings[?DeploymentStatus=='deployed'].OptionSettings[] | [?Namespace=='aws:elasticbeanstalk:application:environment' && OptionName=='MLFLOW_ARTIFACTS_DESTINATION'] | length(@) == \`1\` && [0].Value" \
@@ -203,8 +231,8 @@ check_target() {
     --environment-names "$ENV_NAME" --include-deleted --query 'length(Environments)' --output text) || return
   cname_free=$(aws elasticbeanstalk check-dns-availability --region "$lab_region" --cname-prefix "$CNAME_PREFIX" \
     --query Available --output json) || return
-  [[ $existing == 0 && $cname_free == true ]] || return 1
-  image=$(python3 -c 'import json; print(json.load(open("Dockerrun.aws.json"))["Image"]["Name"])') || return
+  [[ ${existing%$'\r'} == 0 && ${cname_free%$'\r'} == true ]] || return 1
+  image=$("$trial_python" -c 'import json, sys; sys.stdout.write(json.load(open("Dockerrun.aws.json"))["Image"]["Name"])') || return
   registry="$lab_account_id.dkr.ecr.$lab_region.amazonaws.com/mlflow-server:"
   [[ $image == "$registry"* ]] || return 1
   tag=${image#"$registry"}
@@ -216,16 +244,57 @@ check_target && printf '%s\n' "$ENV_NAME" "$CNAME_PREFIX" "$ARTIFACT_BUCKET" "$S
 **1. Open temporary /32 access and create the SQL objects.** Follow
 [Scoped lab database access](#scoped-lab-database-access) through creation of
 `operator_rule_id`. Set `rds_admin_user` from `DB_USER` in the custodian's file
-and enter its `DB_PASSWORD` at the MySQL prompt. Both queries must return zero
-rows before setup.
+and use its existing `DB_PASSWORD` at the hidden prompt. Keep the existing
+RDS credentials as issued. Download the CA bundle from `mlflow-server/`.
 
 ```bash
-(cd .. && curl -fsSLo global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem)
-rds_ca_bundle=../global-bundle.pem
+(cd .. && curl -fsSLo global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) &&
+rds_ca_bundle="$(cd .. && pwd -P)/global-bundle.pem"
+```
+
+With Oracle MySQL installed, define this helper.
+
+```bash
 mysql_admin() {
+  local ca_source="$rds_ca_bundle"
+  if [[ ${OSTYPE:-} == msys* ]]; then ca_source=$(cygpath -m "$ca_source") || return; fi
   mysql --host="$rds_endpoint" --port=3306 --user="$rds_admin_user" \
-    --ssl-ca="$rds_ca_bundle" --ssl-mode=VERIFY_IDENTITY --password "$@"
+    --ssl-ca="$ca_source" --ssl-mode=VERIFY_IDENTITY --password "$@"
 }
+```
+
+With Docker, define this helper instead. It mounts the CA read-only and
+passes the existing admin password over stdin to a private MySQL options
+file on a temporary in-container filesystem. This leaves stdout available
+for the SQL result that the next block captures. In Git Bash, the step 0
+path conversion setting keeps the in-container paths intact. If your WSL
+Docker backend only supports Windows-drive bind mounts, run from a checkout
+on a mounted Windows drive or set `rds_ca_bundle` to the absolute path of
+the downloaded bundle there.
+
+```bash
+mysql_admin() (
+  set +x
+  local admin_password ca_source="$rds_ca_bundle"
+  if [[ ${OSTYPE:-} == msys* ]]; then ca_source=$(cygpath -m "$ca_source") || return; fi
+  IFS= read -r -s -p 'Existing RDS admin password: ' admin_password </dev/tty || return
+  printf '\n' >&2
+  admin_password=${admin_password//\\/\\\\}
+  admin_password=${admin_password//\"/\\\"}
+  printf '[client]\npassword="%s"\n' "$admin_password" |
+    docker run --rm -i --mount "type=bind,source=$ca_source,target=/rds-ca.pem,readonly" \
+      --tmpfs /run/mysql-client --entrypoint sh mysql:8.4 -c '
+        umask 077
+        cat > /run/mysql-client/client.cnf &&
+          exec mysql --defaults-file=/run/mysql-client/client.cnf "$@"
+      ' sh --host="$rds_endpoint" --port=3306 --user="$rds_admin_user" \
+      --ssl-ca=/rds-ca.pem --ssl-mode=VERIFY_IDENTITY "$@"
+)
+```
+
+Both queries must return zero rows before setup.
+
+```bash
 mysql_admin -e "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA
   WHERE SCHEMA_NAME IN ('$DB_NAME', '$AUTH_DB');
   SELECT User, Host FROM mysql.user WHERE User = '$DB_USER';"
@@ -245,7 +314,7 @@ create_trial_db() {
     GRANT ALL ON $DB_NAME.* TO '$DB_USER'@'%';
     GRANT ALL ON $AUTH_DB.* TO '$DB_USER'@'%';
   ") || return
-  IFS=$'\t' read -r _ _ db_password _ <<< "$generated"
+  IFS=$'\t' read -r _ _ db_password _ <<< "${generated%$'\r'}"
   [[ -n $db_password ]]
 }
 create_trial_db
@@ -257,35 +326,42 @@ You will open a fresh exact /32 for final SQL cleanup if needed.
 
 **2. Give Beanstalk DB access before first boot.** In the default VPC,
 create a dedicated group with no inbound rules and allow it into RDS on TCP
-3306. Record both IDs as they print.
+3306. Record both IDs as they print. The AWS CLI waiter has a finite
+retry budget. If it fails, stop and use the recorded group ID for cleanup.
+[Security group waiter](https://docs.aws.amazon.com/cli/latest/reference/ec2/wait/security-group-exists.html)
 
 ```bash
 create_db_client_group() {
   local default_vpc rds_vpc
-  default_vpc=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true \
+  default_vpc=$(aws ec2 describe-vpcs --region "$lab_region" --filters Name=is-default,Values=true \
     --query 'Vpcs[0].VpcId' --output text) || return
-  rds_vpc=$(aws rds describe-db-instances --db-instance-identifier "$rds_instance_id" \
+  rds_vpc=$(aws rds describe-db-instances --region "$lab_region" --db-instance-identifier "$rds_instance_id" \
     --query 'DBInstances[0].DBSubnetGroup.VpcId' --output text) || return
-  [[ $default_vpc == vpc-* && $default_vpc == "$rds_vpc" ]] || return 1
-  DB_CLIENT_SG=$(aws ec2 create-security-group --vpc-id "$default_vpc" \
+  default_vpc=${default_vpc%$'\r'}
+  [[ $default_vpc =~ ^vpc-([0-9a-f]{8}|[0-9a-f]{17})$ && $default_vpc == "${rds_vpc%$'\r'}" ]] || return 1
+  DB_CLIENT_SG=$(aws ec2 create-security-group --region "$lab_region" --vpc-id "$default_vpc" \
     --group-name "mlflow-${ENV_NAME}-db-client" --description "MLflow ${ENV_NAME} database client" \
     --query GroupId --output text) || return
-  [[ $DB_CLIENT_SG =~ ^sg-[0-9a-f]+$ ]] || return 1
+  DB_CLIENT_SG=${DB_CLIENT_SG%$'\r'}
+  [[ $DB_CLIENT_SG =~ ^sg-([0-9a-f]{8}|[0-9a-f]{17})$ ]] || return 1
   export DB_CLIENT_SG
   printf 'DB client group: %s\n' "$DB_CLIENT_SG"
-  eb_rule_id=$(aws ec2 authorize-security-group-ingress --group-id "$rds_sg_id" \
+  aws ec2 wait security-group-exists --region "$lab_region" \
+    --filters "Name=group-id,Values=$DB_CLIENT_SG" "Name=vpc-id,Values=$default_vpc" || return
+  eb_rule_id=$(aws ec2 authorize-security-group-ingress --region "$lab_region" --group-id "$rds_sg_id" \
     --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,UserIdGroupPairs=[{GroupId=$DB_CLIENT_SG,Description=$ENV_NAME}]" \
     --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text) || return
+  eb_rule_id=${eb_rule_id%$'\r'}
   [[ $eb_rule_id =~ ^sgr-[0-9a-f]+$ ]] && printf 'RDS rule: %s\n' "$eb_rule_id"
 }
 create_db_client_group
 ```
 
-**3. Write four SecureStrings.** Choose a fresh disposable tracking admin
-password of at least 12 characters and save it in your password manager.
-The block percent-encodes the generated DB password over stdin. If entering it
-manually, use `python3 -c 'from getpass import getpass; from urllib.parse import quote; print(quote(getpass(), safe=""))'`
-inside a shell assignment so the encoded password does not appear on screen.
+**3. Write four SecureStrings.** The block percent-encodes the generated
+disposable DB password over stdin and generates the disposable tracking admin
+password and Flask secret. Keep the tracking password in this shell until the
+step 6 check. For a resumed session, retrieve it from the verified disposable
+SSM path inside a shell assignment as shown in step 6.
 
 ```bash
 put_secret() {
@@ -302,17 +378,19 @@ put_secret() {
   parameter_names+=("$name")
 }
 set_trial_secrets() {
-  local encoded base tracking_password
-  encoded=$(printf '%s' "$db_password" | python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.stdin.read(), safe=""))') || return
+  local encoded base flask_secret
+  unset tracking_password
+  encoded=$(printf '%s' "$db_password" | "$trial_python" -c 'import sys; from urllib.parse import quote; sys.stdout.write(quote(sys.stdin.read(), safe=""))') || return
   [[ -n $encoded ]] || return 1
   base="mysql+pymysql://${DB_USER}:${encoded}@${rds_endpoint}:3306"
   put_secret backend-store-uri < <(printf '%s' "$base/$DB_NAME?ssl_ca=/etc/ssl/rds-global-bundle.pem") &&
   put_secret auth-database-uri < <(printf '%s' "$base/$AUTH_DB?ssl_ca=/etc/ssl/rds-global-bundle.pem") || return
-  IFS= read -r -s -p 'Disposable tracking admin password: ' tracking_password
-  printf '\n'
-  [[ ${#tracking_password} -ge 12 ]] || return 1
+  tracking_password=$("$trial_python" -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(32))') || return
+  [[ $tracking_password =~ ^[A-Za-z0-9_-]{43}$ ]] || return 1
   put_secret auth-admin-password < <(printf '%s' "$tracking_password") || return
-  put_secret flask-secret-key < <(python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(32))')
+  flask_secret=$("$trial_python" -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(32))') || return
+  [[ $flask_secret =~ ^[0-9a-f]{64}$ ]] || return 1
+  put_secret flask-secret-key < <(printf '%s' "$flask_secret")
 }
 set_trial_secrets && unset db_password
 ```
@@ -347,7 +425,8 @@ create_trial_bucket
 SecureStrings and write to the new bucket. The script runs
 `eb init mlflow-server --platform docker --region us-east-1` when needed.
 The platform skips SSH and CodeCommit prompts. The script attaches the DB
-group at creation and waits up to 18 minutes. `--create-only` refuses reuse.
+group and sets its VPC and available default-for-AZ subnets at creation.
+It waits up to 18 minutes. `--create-only` refuses reuse.
 
 ```bash
 MLFLOW_ARTIFACTS_DESTINATION="s3://$ARTIFACT_BUCKET/artifacts" \
@@ -377,12 +456,13 @@ owner to reconcile the create using provider events before removing its
 dependencies. An ID found by name alone is insufficient.
 
 **6. Check health.** Look for `Health: Green` in the deployment output and
-confirm that the saved setting contains your group and the URL returns OK.
+confirm that the deployed configuration lists your group, VPC, and subnets
+and that the URL returns OK.
 
 ```bash
 aws elasticbeanstalk describe-configuration-settings --application-name mlflow-server \
   --environment-name "$ENV_NAME" \
-  --query "ConfigurationSettings[?DeploymentStatus=='deployed'].OptionSettings[] | [?Namespace=='aws:autoscaling:launchconfiguration' && OptionName=='SecurityGroups'].Value" \
+  --query "ConfigurationSettings[?DeploymentStatus=='deployed'].OptionSettings[] | [?(Namespace=='aws:autoscaling:launchconfiguration' && OptionName=='SecurityGroups') || (Namespace=='aws:ec2:vpc' && (OptionName=='VPCId' || OptionName=='Subnets'))].[OptionName, Value]" \
   --output text
 export MLFLOW_TRACKING_URI="http://$CNAME_PREFIX.$lab_region.elasticbeanstalk.com"
 curl -fsS "$MLFLOW_TRACKING_URI/health"
@@ -392,12 +472,25 @@ For an authenticated check per the team's HTTP access rules, use the
 step 3 tracking admin password. Record the synthetic test run ID and time.
 
 ```bash
-export MLFLOW_EXPERIMENT_NAME="$ENV_NAME" MLFLOW_TRACKING_USERNAME=admin
-IFS= read -r -s -p 'Disposable tracking admin password: ' MLFLOW_TRACKING_PASSWORD
-printf '\n'
-export MLFLOW_TRACKING_PASSWORD
-(cd .. && uv run log-test-run)
-unset MLFLOW_TRACKING_PASSWORD MLFLOW_TRACKING_URI MLFLOW_TRACKING_USERNAME MLFLOW_EXPERIMENT_NAME
+run_trial_check() (
+  set +x
+  if [[ -z ${tracking_password:-} ]]; then
+    check_disposable_names || return
+    [[ $lab_region == us-east-1 ]] || return 1
+    local account
+    account=$(aws sts get-caller-identity --region "$lab_region" --query Account --output text) || return
+    [[ ${account%$'\r'} == "$lab_account_id" ]] || return 1
+    tracking_password=$(aws ssm get-parameter --region "$lab_region" \
+      --name "${SSM_PREFIX}auth-admin-password" --with-decryption \
+      --query Parameter.Value --output text) || return
+    tracking_password=${tracking_password%$'\r'}
+  fi
+  [[ $tracking_password =~ ^[A-Za-z0-9_-]{43}$ ]] || return 1
+  export MLFLOW_EXPERIMENT_NAME="$ENV_NAME" MLFLOW_TRACKING_USERNAME=admin
+  export MLFLOW_TRACKING_PASSWORD="$tracking_password"
+  cd .. && uv run log-test-run
+)
+run_trial_check && unset tracking_password MLFLOW_TRACKING_URI
 ```
 
 Proceed to [Disposable cleanup](#disposable-cleanup) on success or failure.
@@ -426,12 +519,12 @@ that `aws sts get-caller-identity --query Account --output text` still prints
         ${AWS_DEFAULT_REGION:-} == "$lab_region" && ${AWS_REGION:-} == "$lab_region" &&
         ${environment_arn:-} == "arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME" ]] || return 1
      account=$(aws sts get-caller-identity --region "$lab_region" --query Account --output text) || return
-     [[ $account == "$lab_account_id" ]] || return 1
+     [[ ${account%$'\r'} == "$lab_account_id" ]] || return 1
      details=$(aws elasticbeanstalk describe-environments --region "$lab_region" \
        --application-name mlflow-server --environment-names "$ENV_NAME" --include-deleted \
        --query 'Environments[].[EnvironmentId,EnvironmentArn,Status]' --output text) || return
      [[ -n $details && $details != *$'\n'* ]] || return 1
-     IFS=$'\t' read -r found_id arn status <<< "$details"
+     IFS=$'\t' read -r found_id arn status <<< "${details%$'\r'}"
      [[ $found_id == "$environment_id" && $arn == "$environment_arn" ]] || return 1
      case "$status" in
        Terminated) return 0 ;;
@@ -440,7 +533,7 @@ that `aws sts get-caller-identity --query Account --output text` still prints
      esac
      tag=$(aws elasticbeanstalk list-tags-for-resource --region "$lab_region" --resource-arn "$arn" \
        --query "ResourceTags[?Key=='P26Attempt'].Value | [0]" --output text) || return
-     [[ $tag == "$ENV_NAME" ]] || return 1
+     [[ ${tag%$'\r'} == "$ENV_NAME" ]] || return 1
      if [[ $status != Terminating ]]; then
        aws elasticbeanstalk terminate-environment --region "$lab_region" --environment-id "$environment_id" || return
      fi
@@ -519,6 +612,7 @@ that `aws sts get-caller-identity --query Account --output text` still prints
    Leave the shared RDS instance, Beanstalk application, ECR repository and
    image, sandbox roles and MLflow model registry in place. Clear the
    disposable client settings and any local temporary credential files.
+   Run `unset db_password tracking_password` if the attempt ended early.
 
 #### Scoped lab database access
 
@@ -542,7 +636,8 @@ Stop if any target differs. Set the endpoint for MySQL:
 
 ```bash
 rds_endpoint=$(aws rds describe-db-instances --region "$lab_region" \
-  --db-instance-identifier "$rds_instance_id" --query 'DBInstances[0].Endpoint.Address' --output text)
+  --db-instance-identifier "$rds_instance_id" --query 'DBInstances[0].Endpoint.Address' --output text) &&
+rds_endpoint=${rds_endpoint%$'\r'}
 ```
 
 From the same approved network that MySQL will use, get your current public
@@ -552,14 +647,14 @@ changes or this route cannot reach the database, check with the lab owner.
 
 ```bash
 operator_ipv4=$(curl -4fsS https://checkip.amazonaws.com) &&
-operator_cidr=$(python3 -c '
+operator_cidr=$("$trial_python" -c '
 from ipaddress import IPv4Address
-from sys import argv
+from sys import argv, stdout
 
 address = IPv4Address(argv[1])
 if not address.is_global or address.is_multicast:
     raise SystemExit("Expected a public IPv4 address")
-print(f"{address}/32")
+stdout.write(f"{address}/32")
 ' "$operator_ipv4") &&
 printf '%s\n' "$operator_cidr"
 ```
@@ -585,7 +680,8 @@ if operator_rule_id=$(aws ec2 authorize-security-group-ingress \
   --region "$lab_region" --group-id "$rds_sg_id" \
   --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,IpRanges=[{CidrIp=$operator_cidr,Description=$rule_description}]" \
   --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text) &&
-  [[ $operator_rule_id =~ ^sgr-[0-9a-f]+$ ]]; then
+  [[ ${operator_rule_id%$'\r'} =~ ^sgr-[0-9a-f]+$ ]]; then
+  operator_rule_id=${operator_rule_id%$'\r'}
   printf 'New operator rule: %s\n' "$operator_rule_id"
 else
   unset operator_rule_id
@@ -600,7 +696,7 @@ matches this attempt's description, inbound TCP 3306 and exact IPv4/32. If
 ownership is unclear, stop and ask the lab owner to reconcile it before any
 revoke or retry.
 
-Enter the admin password at the MySQL prompt in step 1.
+Enter the existing admin password at the hidden prompt in step 1.
 [MySQL certificate verification](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstanceSSL.CLI.html)
 
 Run the rule cleanup below after each SQL session, including on failure. If
@@ -658,6 +754,10 @@ $env:AWS_REGION = 'us-east-1'
 $env:AWS_PAGER = ''
 $operatorRuleId = aws ec2 authorize-security-group-ingress --group-id $rdsSgId --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,IpRanges=[{CidrIp=$operatorCidr,Description=$ruleDescription}]" --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text
 $dbClientSg = aws ec2 create-security-group --vpc-id $defaultVpc --group-name "mlflow-${envName}-db-client" --description "MLflow ${envName} database client" --query GroupId --output text
+if ($LASTEXITCODE -ne 0 -or $dbClientSg -cnotmatch '^sg-([0-9a-f]{8}|[0-9a-f]{17})$') { throw 'DB client group creation unconfirmed.' }
+Write-Output $dbClientSg
+aws ec2 wait security-group-exists --region $env:AWS_REGION --filters "Name=group-id,Values=$dbClientSg" "Name=vpc-id,Values=$defaultVpc"
+if ($LASTEXITCODE -ne 0) { throw 'DB client group unavailable. Use the recorded ID for cleanup.' }
 $ebRuleId = aws ec2 authorize-security-group-ingress --group-id $rdsSgId --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,UserIdGroupPairs=[{GroupId=$dbClientSg,Description=$envName}]" --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text
 
 aws ssm put-parameter --name "${ssmPrefix}${suffix}" --type SecureString --value "file://$secretFile" --no-overwrite
@@ -680,8 +780,8 @@ aws s3api delete-bucket --bucket $artifactBucket --expected-bucket-owner $labAcc
 Create the bucket only after HEAD returned 404. For native PowerShell secret
 entry, `$secretFile` must be an absolute path to an exact-value, no-newline
 file outside Git in a private folder whose ACL restricts access to your
-account. Delete it after the put. Use the Bash loop if you need to enter
-the secrets interactively. Run teardown commands individually after matching
+account. Delete it after the put. Use the Bash block in step 3 to generate
+the disposable secrets. Run teardown commands individually after matching
 each resource against the same inventory and waiting for termination.
 
 ### Troubleshooting

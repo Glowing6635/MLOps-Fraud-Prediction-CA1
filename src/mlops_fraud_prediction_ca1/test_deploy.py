@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ REGION = "us-west-2"
 DISPOSABLE_ENV = "p26-rehearsal"
 DISPOSABLE_PREFIX = "/mlflow-p26-rehearsal/"
 DB_CLIENT_SG = "sg-0123456789abcdef0"
+VPC_ID = "vpc-0123456789abcdef0"
+SUBNET_IDS = "subnet-abcdef01,subnet-0123456789abcdef0"
 ARTIFACT_URI = "s3://p26-fixture-bucket/rehearsal/artifacts"
 NAMESPACE = "aws:elasticbeanstalk:application:environmentsecrets"
 
@@ -28,8 +31,23 @@ def run_deploy(tmp_path):
         encoding="utf-8",
     )
     commands = {
-        "aws": f"""case "$1 $2" in
-    'sts get-caller-identity') echo {ACCOUNT} ;;
+        "aws": f"""printf '%s\\n' "$1 $2" >> aws-invoked
+case "$1 $2" in
+    'sts get-caller-identity') printf '%s\\r\\n' {ACCOUNT} ;;
+    'ec2 describe-security-groups')
+        [[ "$*" == "ec2 describe-security-groups --region {REGION} --group-ids {DB_CLIENT_SG} --query SecurityGroups[0].VpcId --output text" ]]
+        printf '%s\\r\\n' "${{FIXTURE_VPC-{VPC_ID}}}"
+        exit "${{FIXTURE_VPC_EXIT:-0}}"
+        ;;
+    'ec2 describe-subnets')
+        [[ "$*" == "ec2 describe-subnets --region {REGION} --filters Name=vpc-id,Values={VPC_ID} Name=default-for-az,Values=true Name=state,Values=available --query Subnets[].[SubnetId] --output text" ]]
+        if [[ -v FIXTURE_SUBNETS ]]; then
+            printf '%s' "$FIXTURE_SUBNETS"
+        else
+            printf '%s\\r\\n' {SUBNET_IDS.replace(",", " ")}
+        fi
+        exit "${{FIXTURE_SUBNETS_EXIT:-0}}"
+        ;;
     'elasticbeanstalk describe-configuration-settings')
         echo 'MLFLOW_SERVER_ALLOWED_HOSTS MLFLOW_SERVER_CORS_ALLOWED_ORIGINS MLFLOW_BACKEND_STORE_URI MLFLOW_AUTH_DATABASE_URI MLFLOW_AUTH_ADMIN_PASSWORD MLFLOW_FLASK_SERVER_SECRET_KEY|{ARTIFACT_URI}|'
         ;;
@@ -41,8 +59,8 @@ case "$1" in
         [[ "$*" == "init mlflow-server --platform docker --region {REGION}" ]]
         ! read -r unexpected
         ;;
-    list) echo "${{FIXTURE_EXISTING_ENV:-}}" ;;
-    status) echo "CNAME: $FIXTURE_CNAME.{REGION}.elasticbeanstalk.com" ;;
+    list) printf '%s\\r\\n' "${{FIXTURE_EXISTING_ENV:-}}" ;;
+    status) printf 'CNAME: %s\\r\\n' "$FIXTURE_CNAME.{REGION}.elasticbeanstalk.com" ;;
     deploy) ;;
     create)
         while [[ $# -gt 1 && $1 != --cfg ]]; do shift; done
@@ -109,6 +127,11 @@ def test_create_passes_exact_parameter_arns_and_attaches_database_group(
     assert options["aws:autoscaling:launchconfiguration"] == {
         "SecurityGroups": DB_CLIENT_SG
     }
+    assert options["aws:ec2:vpc"] == {
+        "VPCId": VPC_ID,
+        "Subnets": SUBNET_IDS,
+        "AssociatePublicIpAddress": "true",
+    }
     commands = (tmp_path / "eb-invoked").read_text(encoding="utf-8").splitlines()
     assert any(
         line.startswith(f"create {DISPOSABLE_ENV} ")
@@ -118,6 +141,38 @@ def test_create_passes_exact_parameter_arns_and_attaches_database_group(
         for line in commands
     )
     assert not list((tmp_path / ".elasticbeanstalk/saved_configs").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"FIXTURE_VPC_EXIT": "254"}, "Could not resolve the DB_CLIENT_SG VPC"),
+        ({"FIXTURE_VPC": "None"}, "Could not resolve the DB_CLIENT_SG VPC"),
+        ({"FIXTURE_VPC": ""}, "Could not resolve the DB_CLIENT_SG VPC"),
+        (
+            {"FIXTURE_VPC": f"{VPC_ID}\nInjected: true"},
+            "Could not resolve the DB_CLIENT_SG VPC",
+        ),
+        (
+            {"FIXTURE_SUBNETS_EXIT": "254"},
+            "Could not find available default-for-AZ subnets",
+        ),
+        ({"FIXTURE_SUBNETS": ""}, "Could not find available default-for-AZ subnets"),
+        ({"FIXTURE_SUBNETS": "None"}, "Invalid subnet ID"),
+        ({"FIXTURE_SUBNETS": "subnet-abcdef01\nInjected: true"}, "Invalid subnet ID"),
+    ],
+)
+def test_create_cancels_when_client_network_cannot_be_verified(
+    run_deploy, tmp_path, overrides, message
+):
+    result = run_deploy(create_only=True, **overrides)
+
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert not (tmp_path / "captured.yml").exists()
+    assert not (tmp_path / ".elasticbeanstalk/saved_configs").exists()
+    commands = (tmp_path / "eb-invoked").read_text(encoding="utf-8").splitlines()
+    assert [command.split()[0] for command in commands] == ["init", "list"]
 
 
 @pytest.mark.parametrize(
@@ -193,6 +248,8 @@ def test_team_opt_in_only_redeploys(run_deploy, tmp_path, existing):
 
     commands = (tmp_path / "eb-invoked").read_text(encoding="utf-8").splitlines()
     assert not any(command.startswith("create ") for command in commands)
+    aws_calls = (tmp_path / "aws-invoked").read_text(encoding="utf-8").splitlines()
+    assert not any(command.startswith("ec2 ") for command in aws_calls)
     if existing:
         assert result.returncode == 0, result.stderr
         assert f"deploy mlflow --region {REGION}" in commands
@@ -250,10 +307,52 @@ def test_quickstart_ecr_creates_only_on_repository_not_found(
     assert (tmp_path / "created").exists() == created
 
 
+@pytest.mark.parametrize("wait_status", [0, 255])
+def test_quickstart_waits_for_exact_db_group_before_granting_ingress(
+    tmp_path, wait_status
+):
+    result = run_doc_block(
+        "create_db_client_group()",
+        f"""lab_region={REGION}
+rds_instance_id=fixture-db
+rds_sg_id=sg-abcdef01
+ENV_NAME={DISPOSABLE_ENV}
+aws() {{
+    printf '%s\\n' "$1 $2" >> calls
+    case "$1 $2" in
+        'ec2 describe-vpcs'|'rds describe-db-instances') printf '%s\\r\\n' {VPC_ID} ;;
+        'ec2 create-security-group') printf '%s\\r\\n' {DB_CLIENT_SG} ;;
+        'ec2 wait')
+            [[ "$*" == "ec2 wait security-group-exists --region {REGION} --filters Name=group-id,Values={DB_CLIENT_SG} Name=vpc-id,Values={VPC_ID}" ]] || return 99
+            return {wait_status}
+            ;;
+        'ec2 authorize-security-group-ingress') printf 'sgr-abcdef01\\r\\n' ;;
+        *) return 99 ;;
+    esac
+}}""",
+        tmp_path,
+    )
+
+    assert result.returncode == wait_status, result.stderr
+    assert result.stdout.splitlines()[0] == f"DB client group: {DB_CLIENT_SG}"
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    expected = [
+        "ec2 describe-vpcs",
+        "rds describe-db-instances",
+        "ec2 create-security-group",
+        "ec2 wait",
+    ]
+    if wait_status == 0:
+        expected.append("ec2 authorize-security-group-ingress")
+        assert result.stdout.splitlines()[1] == "RDS rule: sgr-abcdef01"
+    assert calls == expected
+
+
 def test_quickstart_encodes_secret_and_passes_only_private_file_paths(tmp_path):
     result = run_doc_block(
         "set_trial_secrets()",
         """export TMPDIR="$PWD"
+trial_python=$(command -v python3)
 umask 077
 SSM_PREFIX=/mlflow-p26-fixture/
 DB_USER=trialuser DB_NAME=trialruns AUTH_DB=trialauth
@@ -270,20 +369,22 @@ aws() {
             [[ $(wc -l < "$file") == 0 ]] ;;
         "${SSM_PREFIX}auth-database-uri")
             [[ $(< "$file") == 'mysql+pymysql://trialuser:p%40ss%3A%2F%25%5C@rds.example.test:3306/trialauth?ssl_ca=/etc/ssl/rds-global-bundle.pem' ]] ;;
-        "${SSM_PREFIX}auth-admin-password") [[ $(< "$file") == disposable-tracking-password ]] ;;
+        "${SSM_PREFIX}auth-admin-password")
+            [[ $(< "$file") =~ ^[A-Za-z0-9_-]{43}$ && $(< "$file") == "$tracking_password" ]] &&
+            [[ $(wc -l < "$file") == 0 ]] ;;
         "${SSM_PREFIX}flask-secret-key") [[ $(< "$file") =~ ^[a-f0-9]{64}$ ]] ;;
         *) return 99 ;;
     esac || return
     printf '%s\\n' "$4" >> puts
 }
-trap 'test "${#parameter_names[@]}" = 4' EXIT
+trap 'test "${#parameter_names[@]}" = 4 && test -n "$tracking_password" && test -z "${db_password+x}"' EXIT
 """,
         tmp_path,
-        stdin="disposable-tracking-password\n",
     )
 
     assert result.returncode == 0, result.stderr
-    assert "disposable-tracking-password" not in result.stdout + result.stderr
+    assert not result.stdout
+    assert not result.stderr
     assert (tmp_path / "puts").read_text(encoding="utf-8").splitlines() == [
         f"/mlflow-p26-fixture/{suffix}"
         for suffix in (
@@ -329,20 +430,20 @@ aws() {{
     [[ "$3 $4" == "--region $lab_region" || "$2" == wait ]] || return 99
     case "$1 $2" in
         'sts get-caller-identity')
-            if [[ $scenario == wrong-account ]]; then echo 999999999999; else echo {ACCOUNT}; fi ;;
+            if [[ $scenario == wrong-account ]]; then printf '999999999999\\r\\n'; else printf '%s\\r\\n' {ACCOUNT}; fi ;;
         'elasticbeanstalk describe-environments')
             [[ "$*" == *"--environment-names $ENV_NAME --include-deleted"* ]] || return 99
             local found_id=$environment_id arn=$environment_arn
             if [[ $scenario == missing-name ]]; then return 0; fi
             if [[ $scenario == different-id ]]; then found_id=e-other123; fi
             if [[ $scenario == different-arn ]]; then arn="${{environment_arn}}-other"; fi
-            printf '%s\\t%s\\t%s\\n' "$found_id" "$arn" "{status}"
+            printf '%s\\t%s\\t%s\\r\\n' "$found_id" "$arn" "{status}"
             if [[ $scenario == reused-name ]]; then
                 printf '%s\\t%s\\t%s\\n' e-replacement123 "$arn" Ready
             fi ;;
         'elasticbeanstalk list-tags-for-resource')
             [[ "$5 $6" == "--resource-arn $environment_arn" ]] || return 99
-            if [[ $scenario == wrong-tag ]]; then echo different; else echo "$ENV_NAME"; fi ;;
+            if [[ $scenario == wrong-tag ]]; then printf 'different\\r\\n'; else printf '%s\\r\\n' "$ENV_NAME"; fi ;;
         'elasticbeanstalk terminate-environment')
             [[ "$*" == "elasticbeanstalk terminate-environment --region $lab_region --environment-id $environment_id" ]] &&
                 touch terminated ;;
@@ -401,19 +502,29 @@ def quickstart_preflight(tmp_path):
         encoding="utf-8",
     )
 
+    python = tmp_path / "python 3.12"
+    python.write_text(
+        f"""#!/bin/bash
+if [[ $2 == *token_hex* ]]; then printf 01234567; else exec "{sys.executable}" "$@"; fi
+""",
+        encoding="utf-8",
+    )
+    python.chmod(0o700)
+
     def run(*, before_call="", team_uri="s3://fixture-team-bucket/artifacts", count=0):
         return run_doc_block(
             "check_target()",
             f"""lab_account_id={ACCOUNT}
 rds_sg_id=sg-0123456789abcdef0
-python3() {{
-    if [[ $2 == *token_hex* ]]; then echo 01234567; else command python3 "$@"; fi
+uv() {{
+    [[ "$*" == 'python find --managed-python --system 3.12' ]] || return 99
+    printf '%s\\r\\n' "{python}"
 }}
 aws() {{
     printf '%s\\n' "$1 $2" >> aws-invoked
     [[ "$3 $4" == "--region us-east-1" ]] || return 99
     case "$1 $2" in
-        'sts get-caller-identity') echo {ACCOUNT} ;;
+        'sts get-caller-identity') printf '%s\\r\\n' {ACCOUNT} ;;
         'elasticbeanstalk describe-configuration-settings') echo {team_uri} ;;
         'elasticbeanstalk describe-environments')
             [[ "$*" == *"--environment-names $ENV_NAME --include-deleted"* ]] || return 99

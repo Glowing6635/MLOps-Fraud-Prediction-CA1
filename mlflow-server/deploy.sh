@@ -56,6 +56,8 @@ command -v aws >/dev/null || { echo "AWS CLI not found" >&2; exit 1; }
 command -v eb >/dev/null || { echo "eb not found: uv tool install --python 3.12 awsebcli==3.27.5" >&2; exit 1; }
 account="$(aws sts get-caller-identity --region "$region" --query Account --output text)" || { echo "AWS credentials missing or expired" >&2; exit 1; }
 
+account="${account%$'\r'}"
+
 if ! [[ $account =~ ^[0-9]{12}$ ]]; then
   echo "Could not verify the AWS account." >&2
   exit 1
@@ -145,7 +147,7 @@ check_redeploy_settings() {
 
 environments="$(eb list --region "$region")"
 if awk -v name="$env_name" '
-  { sub(/^[*[:space:]]*/, "") }
+  { sub(/^[*[:space:]]*/, ""); sub(/\r$/, "") }
   $0 == name { found = 1 }
   END { exit !found }
 ' <<< "$environments"; then
@@ -154,7 +156,7 @@ if awk -v name="$env_name" '
     exit 1
   fi
   status="$(eb status "$env_name" --region "$region")"
-  live_host="$(awk '$1 == "CNAME:" { print $2; exit }' <<< "$status")"
+  live_host="$(awk '$1 == "CNAME:" { sub(/\r$/, "", $2); print $2; exit }' <<< "$status")"
   if [[ "$live_host" != "$host" ]]; then
     printf 'Environment %s has CNAME %q; expected %s. Redeploy cancelled.\n' \
       "$env_name" "${live_host:-unavailable}" "$host" >&2
@@ -172,6 +174,33 @@ else
   if ! valid_artifact_uri "${MLFLOW_ARTIFACTS_DESTINATION:-}"; then
     echo "Set MLFLOW_ARTIFACTS_DESTINATION to s3://<bucket>/artifacts or s3://<bucket>/<prefix>/artifacts." >&2
     exit 1
+  fi
+
+  # Resolve the network only on create. Existing environments keep their settings.
+  if [[ -n $db_client_sg ]]; then
+    if ! vpc_id="$(aws ec2 describe-security-groups --region "$region" \
+        --group-ids "$db_client_sg" --query 'SecurityGroups[0].VpcId' --output text)" ||
+        ! [[ ${vpc_id%$'\r'} =~ ^vpc-([0-9a-f]{8}|[0-9a-f]{17})$ ]]; then
+      echo "Could not resolve the DB_CLIENT_SG VPC in $region. Creation cancelled." >&2
+      exit 1
+    fi
+    vpc_id="${vpc_id%$'\r'}"
+
+    if ! subnet_rows="$(aws ec2 describe-subnets --region "$region" \
+        --filters "Name=vpc-id,Values=$vpc_id" Name=default-for-az,Values=true Name=state,Values=available \
+        --query 'Subnets[].[SubnetId]' --output text)" || [[ -z $subnet_rows ]]; then
+      echo "Could not find available default-for-AZ subnets in the DB_CLIENT_SG VPC. Creation cancelled." >&2
+      exit 1
+    fi
+    subnet_csv=
+    while IFS= read -r subnet; do
+      subnet="${subnet%$'\r'}"
+      if ! [[ $subnet =~ ^subnet-([0-9a-f]{8}|[0-9a-f]{17})$ ]]; then
+        echo "Invalid subnet ID returned for the DB_CLIENT_SG VPC. Creation cancelled." >&2
+        exit 1
+      fi
+      subnet_csv+="${subnet_csv:+,}$subnet"
+    done <<< "$subnet_rows"
   fi
 
   # Apply the settings at creation so the image has them on its first boot.
@@ -195,9 +224,17 @@ OptionSettings:
     MLFLOW_AUTH_DATABASE_URI: "${parameter_arn}auth-database-uri"
     MLFLOW_AUTH_ADMIN_PASSWORD: "${parameter_arn}auth-admin-password"
     MLFLOW_FLASK_SERVER_SECRET_KEY: "${parameter_arn}flask-secret-key"
+EOF
+  if [[ -n $db_client_sg ]]; then
+    cat >> "$config" <<EOF
   aws:autoscaling:launchconfiguration:
     SecurityGroups: "$db_client_sg"
+  aws:ec2:vpc:
+    VPCId: "$vpc_id"
+    Subnets: "$subnet_csv"
+    AssociatePublicIpAddress: "true"
 EOF
+  fi
 
   echo "Elastic Beanstalk saved configuration: $template_name"
   eb create "$env_name" --single --instance_type t3.small \
