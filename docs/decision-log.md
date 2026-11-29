@@ -473,6 +473,13 @@ not met.
 - Decision: the model-review meeting is held on Friday afternoons.
 - Reason: Friday afternoons sit at the end of the team's weekly work cycle so both engineers have fresh logged runs ready to review and promote before the next week's tasks start.
 
+## D27-02: The parallel training read is checked against a fingerprint of the snapshot
+
+- Recorded: 2026-11-29. Owners: Glowing6635 and SpiralSky. Affected PBIs: #27.
+- Decision: `read_training_snapshot` reads the training rows over parallel connections, and checks them against a summary taken in one REPEATABLE READ snapshot. The snapshot starts first with `START TRANSACTION WITH CONSISTENT SNAPSHOT`, before any reader starts. It summarises the rows in the training window: their count, their fraud count and a checksum over the order, label, customer, value, item, date, payment and collection columns the training uses. When the rows are read, the same summary is taken again on a new connection. If it differs, or does not match the rows read, the batch stops with an error and can be run again.
+- Reason: an equal row count does not show a changed label, value or date, and InnoDB cannot share one read view across connections, so a true snapshot needs a serial read. One connection took 43 to 156 s for the training window, against about 21 to 35 s over eight, with a budget of 180 s for the whole run (D27-01). The check costs one more scan of the same size as the count query, which took 5 s on a quiet database, and nothing for the first summary, which runs beside the readers. The cost was not measured separately: on 29 Nov, while the database was slow, the whole read took 102 and 160 s against 104 and 129 s without the check, which is within that noise.
+- Limit: it is a check, not a lock. A change made and then undone while the rows were read would not show. A table lock held while the readers run would remove that gap, but needs `LOCK TABLES` on the writer logins, which the team has not granted.
+- Rejected: reading the rows on one connection in one transaction, which SpiralSky proposed as the simplest exact fix. It is exact, but it would take the training read back to one connection's speed.
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.
