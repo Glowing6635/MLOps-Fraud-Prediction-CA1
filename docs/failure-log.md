@@ -41,7 +41,7 @@ Each stage's time in a #29 rehearsal, against the budget in decision D27-01:
 | `a851e3d`, saved copies empty | 2.7 s | 12.4 s | 191.2 s | 40.3 s | 7.6 s | 254.9 s |
 | `a851e3d`, saved copies filled | 3.7 s | 12.8 s | 35.2 s | 37.1 s | 7.3 s | 96.4 s |
 
-From `aa61d49` on, the "Read training data" time includes loading and scoring the champion on `a851e3d`, which runs beside the training check. The "Total" in these rows is the command's own total, so it differs a little from the wall time of the whole process.
+On `a851e3d`, the "Read training data" time also includes loading and scoring the champion, which earlier commits did in "Train and log". The "Total" in these rows is the command's own total, so it differs a little from the wall time of the whole process.
 
 The training read from the database took between 76.7 and 208.6 s across the runs on 29 and 30 Nov, so a run with empty saved copies can go over 180 s on this laptop's route to us-east-1. The saved copies are the fix, and `uv run warm-cache` fills them before a demo. Of the filled runs, the slowest part is now the check that the database still matches the copy, which took 21.5 to 26.4 s on the server.
 
