@@ -199,6 +199,15 @@ def test_a_run_started_at_the_same_time_stops_before_reading_test_rows(
     assert "final_evaluation" not in reads
     [only] = _final_runs()
     assert only.info.run_id == rival["id"]
+    stopped = [
+        run
+        for run in mlflow.search_runs(
+            experiment_names=["final-test"],
+            filter_string="tags.final_test = 'duplicate_aborted'",
+            output_format="list",
+        )
+    ]
+    assert len(stopped) == 1 and stopped[0].info.status == "FAILED"
 
 
 def test_the_command_reports_a_refusal_without_a_traceback(files, monkeypatch):

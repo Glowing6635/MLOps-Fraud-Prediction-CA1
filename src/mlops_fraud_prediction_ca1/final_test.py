@@ -12,7 +12,7 @@ any experiment, deleted ones included, stops a new attempt. Every check that rea
 test row runs first, and a refit is fitted before the test window is read. The run
 tagged `final_test = true` is created just before the first test row is read: a
 failure before that leaves no run and can be retried, and from then on the attempt is
-used up, even if it fails. A second attempt stops before reading anything.
+used up, even if it fails. A second attempt stops before reading anything, and so does\none that finds another tagged run right after creating its own.
 """
 
 import argparse
@@ -80,9 +80,10 @@ def score_final_test(
 
     `config_path` is the time-split configuration, as in `data.load_base_data`. When
     `export_scores` is given, writes the nine-column scored CSV outside the git
-    repository for #34 without logging row data to MLflow. Raises, with no run
-    created, when a check fails, the model version can't be loaded, or the test
-    window was already scored in this MLflow store.
+    repository for #34 without logging row data to MLflow. Raises, before any test row
+    is read, when a check fails, the model version can't be loaded, the test window
+    was already scored in this MLflow store, or another final test run started at
+    the same time.
     """
     settings = _frozen_settings(Path(freeze_path))
     export_path = _validate_export_path(export_scores)

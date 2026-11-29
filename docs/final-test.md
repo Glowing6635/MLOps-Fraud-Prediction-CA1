@@ -13,6 +13,7 @@ Check these in order. Stop at the first one that fails.
 2. The runner's own MLflow login works against the team server, and `.env` points at it. A login that can't read the experiment fails after the settings freeze, which wastes a commit.
 3. If scores go to #34, the export path is outside the repository, and the private nine-column export has its key columns and amount columns checked first.
 4. Nobody else will start the command, and the runner knows that a failure after the tagged run exists uses the attempt up.
+
 ## Run it
 
 1. Set `config/final_test.toml`:
@@ -56,7 +57,7 @@ The command stops before it creates a run or reads a test row when:
   MLflow store, deleted experiments included, in any state, including failed
   and deleted runs.
 
-Two commands started at the same time are also stopped. The first check above runs before the data loads, so it can't see a command that has not yet created its run. After creating its tagged run, and before reading any test row, each command looks for any other run tagged `final_test = 'true'`. If it finds one, it changes its own tag to `duplicate_aborted`, which doesn't use up the attempt, and stops. When two commands overlap, at least one sees the other, so at most one carries on, and both may stop. The one that carries on is then the only tagged run. This is a check, not a lock: it stops a second scoring from reading the test window, but it can't stop two commands from loading the earlier windows and fitting at once.
+Two commands started at the same time are also stopped. The last check above runs before the data loads, so it can't see a command that has not yet created its run. After creating its tagged run, and before reading any test row, each command looks for any other run tagged `final_test = 'true'`. If it finds one, it changes its own tag to `duplicate_aborted`, which doesn't use up the attempt, and stops. When two commands overlap, at least one sees the other, so at most one carries on, and both may stop. The one that carries on is then the only tagged run. This is a check, not a lock: it stops a second scoring from reading the test window, but it can't stop two commands from loading the earlier windows and fitting at once.
 
 A failure before the tagged run exists can be fixed and run again. The tagged run
 is created just before the first test row is read, so from then on the attempt is
