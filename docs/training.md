@@ -107,8 +107,9 @@ files to hash, so its caller tags it with where the rows came from, such as the 
 has an order in the training window. A high share means the validation score partly
 measures customers the model has already seen.
 
-`model_size_bytes` is the size of the saved model folder. A precision or recall with
-nothing to divide by is not logged.
+For a capped run, `model_size_bytes` counts every file in the uploaded model
+package, including MLflow's lineage metadata. For other runs it measures the
+standalone saved copy. Precision and recall are logged when defined.
 
 A run from a working tree with uncommitted changes is still logged, with `git_dirty`
 set to true and a warning, because the commit alone does not hold its code.
@@ -181,7 +182,7 @@ run_id, result = train(
         "batch_id": "<batch ID>",
     },
     extra_metrics=lambda result: {"fraud_caught_at_k_delta": ...},
-    max_model_size_bytes=50 * 1024 * 1024,
+    max_model_size_bytes=50_000_000,
 )
 report = score_labelled_rows(champion_model, validation_rows, k=K)
 ```
@@ -196,9 +197,11 @@ customer date checks need the base files.
 
 `seed=None` keeps the model's own `random_state`, such as a stored candidate's.
 `extra_metrics` turns the result into more metrics for the run, such as the difference
-from the champion. `train` raises `ValueError` before anything is logged if one of
-those metrics has a harness metric's name, such as `train_orders`, or if the saved
-model folder is over `max_model_size_bytes`.
+from the champion. `train` raises `ValueError` if one of those metrics has a harness
+metric's name, such as `train_orders`, or if the complete model package exceeds
+`max_model_size_bytes`. A size rejection uploads no model files. When MLflow has
+already assigned lineage IDs to measure the final package, it records the run
+and model as failed.
 `score_labelled_rows` scores a model fitted elsewhere, such as the champion, on the
 same features, and returns its top-K report.
 

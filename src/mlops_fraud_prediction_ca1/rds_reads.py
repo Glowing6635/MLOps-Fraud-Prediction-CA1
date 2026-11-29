@@ -10,9 +10,9 @@ date, and `is_fraud` as 0, 1 or None, where None means the source label was not
 0 or 1. Training code converts the types it needs and drops or handles None labels.
 "Latest" follows loading order, so batches must be loaded in the order they arrived.
 
-Every read applies the holdout setting through `splitting.sql_date_predicate`
-(issue #6): an ordinary read never returns test-window orders. Only cleaned values
-are returned; the original `raw_` values stay in the database for audits.
+Windowed reads follow the #6 split policy. The release snapshot is available only
+after holdout unlock. Reads return cleaned values and keep the original `raw_`
+values in the database for audits.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +23,12 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import Connection, Engine
 
-from mlops_fraud_prediction_ca1.splitting import load_policy, sql_date_predicate
+from mlops_fraud_prediction_ca1.splitting import (
+    SplitPolicy,
+    load_policy,
+    require_release_policy,
+    sql_date_predicate,
+)
 
 _QUERY = """
 SELECT
@@ -253,4 +258,27 @@ def read_training_snapshot(
             raise ValueError(
                 "The training rows changed while they were read. Run the batch again."
             )
+    return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}
+
+
+def read_release_snapshot(
+    engine: Engine, *, expected_policy: SplitPolicy
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Read every eligible dated order from one unlocked repeatable-read snapshot."""
+    policy = require_release_policy()
+    if policy != expected_policy:
+        raise ValueError(
+            "The split policy changed after #23 verification. Retry release."
+        )
+    predicate = "order_date IS NOT NULL AND order_date >= %s"
+    parameters = (policy.train_start.isoformat(),)
+    with engine.connect() as conn:
+        conn.execution_options(isolation_level="REPEATABLE READ")
+        with conn.begin():
+            rows = _read(conn, predicate, parameters, include_customers=False)
+            count, excluded, _, _, late = _summary(
+                conn, predicate, parameters, policy.validation_start.isoformat()
+            )
+    if count != len(rows):
+        raise ValueError("Release snapshot row count does not match its rows.")
     return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}

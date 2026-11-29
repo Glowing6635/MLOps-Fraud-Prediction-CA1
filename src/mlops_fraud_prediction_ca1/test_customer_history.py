@@ -95,6 +95,24 @@ class CustomerHistoryTests(unittest.TestCase):
         self.assertEqual(out.n_prior_fraud_30d.tolist(), [1, 0, 0, 0])
         self.assertEqual(out.n_prior_orders.tolist(), [1, 1, 0, 0])
 
+    def test_frozen_csv_keys_match_sql_snapshot_string_keys(self):
+        csv_keys = dict.fromkeys(("country_code", "customer_id"), "string")
+        sql_keys = dict.fromkeys(csv_keys, "str")
+        orders = _rows(
+            ("2023-04-01", "MY", "001", 0),
+            ("2023-04-01", "MY", None, 0),
+        ).astype(csv_keys)
+        history = _rows(
+            ("2023-01-01", "MY", "001", 1),
+            ("2023-01-01", "MY", "1", 1),
+            ("2023-01-01", "TH", "001", 1),
+            ("2023-04-01", "MY", "001", 1),
+        ).astype(sql_keys)
+
+        out = customer_history_features(orders, history)
+
+        self.assertEqual(out.to_numpy().tolist(), [[1, 1, 1], [0, 0, 0]])
+
     def test_index_preserved_inputs_untouched_and_no_history(self):
         orders = _rows(("2023-01-01", "PK", "a", 0), ("2023-01-02", "PK", "b", 0))
         orders.index = [10, 5]

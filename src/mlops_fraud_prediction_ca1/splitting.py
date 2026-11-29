@@ -77,6 +77,16 @@ def load_policy(config_path: str | Path | None = None) -> SplitPolicy:
     )
 
 
+def require_release_policy() -> SplitPolicy:
+    """Return the configured policy only when ordinary holdout access is enabled."""
+    policy = load_policy()
+    if policy.test_locked:
+        raise ValueError("Release mode needs the #6 holdout setting off (test_locked).")
+    if policy.final_evaluation_enabled:
+        raise ValueError("Release mode requires final_evaluation_enabled=false.")
+    return policy
+
+
 def calendar_dates(values: pd.Series) -> pd.Series:
     """Parse order days by position, accepting explicit text and naive native dates.
 
