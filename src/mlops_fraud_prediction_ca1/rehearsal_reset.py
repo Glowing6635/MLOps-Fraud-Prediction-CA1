@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 REHEARSAL_PREFIX = "rehearsal"
-TABLES_DROP_ORDER = ("labels", "orders", "customers", "batches")
+TABLES_DROP_ORDER = ("review_queue", "labels", "orders", "customers", "batches")
 _BASE_FILES = ("customers_base.csv", "orders_base.csv", "labels_base.csv")
 
 
