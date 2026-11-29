@@ -84,8 +84,17 @@ case "$1" in
         ;;
     *) exit 99 ;;
 esac""",
-        "curl": """[[ "$*" == "-fsS http://$FIXTURE_CNAME.$AWS_DEFAULT_REGION.elasticbeanstalk.com/health" ]]
-echo OK""",
+        "curl": """[[ "$*" == "-fsS --connect-timeout 5 --max-time 10 --retry 30 --retry-delay 10 --retry-max-time 300 --retry-all-errors http://$FIXTURE_CNAME.$AWS_DEFAULT_REGION.elasticbeanstalk.com/health" ]]
+# Stand in for curl's own retries: the first FIXTURE_HEALTH_FAILS attempts get a 502.
+for (( attempt = 0; attempt <= 30; attempt++ )); do
+    echo "$attempt" >> curl-attempts
+    if (( attempt >= ${FIXTURE_HEALTH_FAILS:-0} )); then
+        printf OK
+        exit 0
+    fi
+done
+echo 'curl: (22) The requested URL returned error: 502' >&2
+exit 22""",
     }
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -269,6 +278,27 @@ def test_create_only_refuses_an_existing_environment(run_deploy, tmp_path):
     assert "already exists" in result.stderr
     commands = (tmp_path / "eb-invoked").read_text(encoding="utf-8").splitlines()
     assert [command.split()[0] for command in commands] == ["init", "list"]
+
+
+def test_health_check_retries_until_mlflow_answers(run_deploy, tmp_path):
+    result = run_deploy(create_only=True, FIXTURE_HEALTH_FAILS="2")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.rstrip().endswith("OK")
+    attempts = (tmp_path / "curl-attempts").read_text(encoding="utf-8").split()
+    assert len(attempts) == 3
+
+
+def test_health_check_failure_exits_with_a_clear_message(run_deploy, tmp_path):
+    result = run_deploy(create_only=True, FIXTURE_HEALTH_FAILS="99")
+
+    assert result.returncode == 1
+    assert (
+        "MLflow did not answer /health with OK within about five minutes."
+        in result.stderr
+    )
+    attempts = (tmp_path / "curl-attempts").read_text(encoding="utf-8").split()
+    assert len(attempts) == 31
 
 
 @pytest.mark.parametrize("existing", ["", "mlflow"])
