@@ -16,6 +16,37 @@ checks. None supplies field timing or
 measured label maturity; the issue criteria permit explicit assumptions
 and the unconfirmed/#14 fallback.
 
+## Where each required decision is
+
+The topics #30 asks the log to cover, and the entries that record them.
+
+| Topic | Entries |
+| --- | --- |
+| Review capacity K and how it is grouped | D5-01 |
+| Rule threshold X | D18-04 |
+| Feature timing | D4-01, D4-02, D4-03 |
+| Label delay | D4-04 |
+| The supplied label definition, apart from review completeness | D4-05 |
+| Model-review meeting slot | D30-01 |
+| Leakage | D4-01 to D4-04, D6-01 |
+| Split | D6-01 |
+| Metric | D5-01 |
+| Loyal definition | D18-01 |
+| Database schema | D10-01 |
+| AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
+| Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03, D22-04 |
+| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02 |
+| Final test-window evaluation | D23-01 |
+
+## Handover check
+
+Each engineer explains every entry without looking at the log: its reason, and where its setting or code lives. An entry they can't explain is retested, and the retest is recorded here. Due 29 Nov 2026.
+
+| Engineer | Checked on | Entries not explained | Retest |
+| --- | --- | --- | --- |
+| Glowing6635 | Pending | | |
+| SpiralSky | Pending | | |
+
 ## D4-01 — Scoring boundary and order inputs
 
 - Settled: 2026-11-15. Owner: SpiralSky. Affected PBIs: #4, #6, #12, #14, #30.
@@ -34,6 +65,8 @@ and the unconfirmed/#14 fallback.
   date derivations; it is not a direct input from this selector.
   Keys (`country_code`, `customer_id`, `order_id`), `refund_value`, `is_fraud`,
   and unknown columns are excluded, even if present in the wrong source.
+  The selector still excludes `country_code`; since D22-03 the harness adds the
+  order's country itself for a run that asks for it.
   `refund_value` is evaluation-only, because a later refund is not established
   pre-shipping information. `is_fraud` is target-only for the current order.
 - Code: `src/mlops_fraud_prediction_ca1/leakage.py`; audit inventory remains
@@ -50,7 +83,8 @@ and the unconfirmed/#14 fallback.
 - Per-field evidence and required follow-up:
   - `country_code`: The supplied field definitions describe country identity; normalized linkage checks
     support historical matching only. Placement-time customer record/version
-    remains unconfirmed. Link/group only, never a feature.
+    remains unconfirmed. Link/group only, never a feature. Separately, the order's own
+    `country_code` is a model input where D22-03 adds it.
   - `customer_id`: The supplied field definitions describe customer identity; composite-key/label-bridge
     checks support historical identity only. The scoring-time order-to-customer
     mapping is unconfirmed. Link/group only, never a feature.
@@ -417,6 +451,36 @@ row counts for all three files with each result so the timing has a batch size.
 These allocations are planning assumptions. Verification requires three runs on
 the demo machine and network, each starting from a rebuilt rehearsal database.
 
+Committed 2026-11-26 with the stage timing in `uv run run-batch`, which prints each
+stage against these targets. The table is unchanged from its first commit, 214d4bf
+on 2026-11-20 in `feature/spiralsky/pbi-27-stage-budget`, which c6a8bc9 carried on
+2026-11-23. All of these come after #25 started: #25 was in Sprint 2 from
+15 November, and its retraining pull request, #162, opened on 24 November, before
+this budget reached `dev` on 25 November. So #27's condition that the budget is committed before #25 starts is
+not met.
+
+## D10-01: The database's keys follow the data
+
+- Settled: 2026-11-17, when the schema was first written on #10's branch before #20's loading began. It reached `user/totally_glowing` with #146 (`e9d0237`) on 25 November. Owner: Glowing6635. Affected PBIs: #10, #19, #20, #21, #25, #33.
+- Decision: four tables, `batches`, `customers`, `orders` and `labels`, each with a `batch_id`. Orders and labels are keyed by `country_code` and `order_id`, and customers by `customer_id` and `batch_id`. Money is `DECIMAL(30, 12)`, and each value cleaning can change keeps its original text in a `raw_` column. Each engineer reads through their own read-only login.
+- Reason and source: the [data dictionary](data-dictionary.md), "Keys" and "Cleaned and original values", from the kickoff data analysis's (#3) linkage findings.
+- Later changes: #33 added the `review_queue` table on 26 November (056d6e5) and changed no existing table.
+- Code: `src/mlops_fraud_prediction_ca1/schema.sql`.
+
+## D30-01: Model reviews meet on Friday afternoons
+
+- Settled: 2026-11-27, set by the product owner (Glowing6635). Owner: Glowing6635 (Richard Go), Scrum Master. Affected PBIs: #15, #22, #30.
+- Decision: the model-review meeting is held on Friday afternoons.
+- Reason: Friday afternoons sit at the end of the team's weekly work cycle so both engineers have fresh logged runs ready to review and promote before the next week's tasks start.
+
+## D27-02: The parallel training read is checked against a snapshot of the database
+
+- Recorded: 2026-11-29. Owner: Glowing6635. Raised and refined by SpiralSky's review of #189. Affected PBIs: #27.
+- Decision: `read_training_snapshot` reads the training rows over parallel connections. A REPEATABLE READ snapshot starts first with `START TRANSACTION WITH CONSISTENT SNAPSHOT`, before any reader starts, and summarises the rows in the training window: their count, their fraud count and a checksum over the order, label, customer, value, item, date, payment and collection columns the training uses. Each reader's own query also returns that checksum for every row it reads. The sum of the returned checksums must equal the snapshot's, together with the row count and the fraud count, or the batch stops with an error and can be run again. The checksum is dropped before the rows reach the training.
+- Reason: an equal row count does not show a changed label, value or date, and InnoDB cannot share one read view across connections, so a true snapshot needs a serial read. In one-off timings on 29 Nov, from a laptop outside us-east-1, one connection took 43 to 156 s for the training window and eight took 21 to 35 s, against a budget of 180 s for the whole run (D27-01). Those timings are not recorded elsewhere in this repository. Checking the checksum of the rows each reader actually returned, and not only the database before and after, also catches a reader that sees a value changed for a moment. It needs no second scan, and the first summary runs beside the readers.
+- Limit: it is a check, not a lock, and the checksum is a 32-bit hash per row, so a change that leaves the sum equal would not show, which is very unlikely. A table lock held while the readers run would remove that gap, but needs `LOCK TABLES` on the writer logins, which the team has not granted.
+- Rejected: reading the rows on one connection in one transaction, which SpiralSky first proposed as the simplest exact fix. It is exact, but it would take the training read back to one connection's speed. A second summary taken after the read, which an earlier version used, was dropped since the returned checksums make it unnecessary.
+
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.
@@ -601,6 +665,133 @@ The current protected test fraud rate remains unmeasured.
 Balancing reduced fraud caught at K and average precision for both forest
 families. Extra trees caught 74 more fraud orders at 2K. These results support
 keeping the unweighted default while production weighting remains open.
+
+## D22-01 — Customer-history counts for the v2 candidate
+
+- Recorded: 2026-11-26. Owner: SpiralSky (Glowing6635 to review). Affected PBIs: #22, #15, #25, #16.
+- Decision: The SpiralSky v2 candidate adds three counts to the boosted-trees model, built by
+  `customer_history.customer_history_features` for the customer `country_code` + `customer_id`:
+  `n_prior_orders` (labelled orders dated strictly before the order), `n_prior_labelled_30d` (those
+  dated more than 30 days before) and `n_prior_fraud_30d` (how many of those are fraud). The 30-day
+  delay is `leakage.ASSUMED_LABEL_DELAY_DAYS`, the explicit-delay experiment D4-04 allows. The
+  customer ID stays out of the model (D4-02); only the derived counts enter, so D4-01's four order
+  columns are extended by these three. Orders without a customer ID get zeros.
+- Reason: v1 ranks fraud mainly by country and payment prior, and order-only variants did not
+  help. Offline on the validation window (refit, not logged) the three counts raised fraud
+  caught at K from 2893 to 3042 and average precision from 0.3716 to 0.4239 (the two delayed
+  counts alone reached 3042 and 0.4186). See
+  [model-v2-diagnosis.md](model-v2-diagnosis.md).
+- Alternatives: Class weighting (D17-01) is a separate change. Per-country calibration cannot add
+  within-country signal. History without the delay would read labels not yet known at scoring.
+- Settled: the feature definitions, the strict-date rule, the 30-day assumed delay and the code.
+- Open: (1) whether the team accepts v2 as a challenger (owner: SpiralSky with Glowing6635);
+  (2) logging the v2 run to MLflow, repeating the #15 review and the #25 roster entry need the
+  team server; (3) the delay is unconfirmed with Operations (D4-05); (4) scoring-time history from
+  the batch and RDS readers (#20, #25) and the packaged model (#16) are not built; (5) the fit
+  time against the 85 s #25 budget is unmeasured.
+
+### D22-01 follow-up: package run
+
+`train boosted-trees-v2` now fits v1 and v2 under one parent run and reproduces the
+offline result through the package: 2893 to 3042 fraud caught at K = 250, average
+precision 0.3716 to 0.4239 ([model-v2-run.md](model-v2-run.md)). Settled: the wiring and the
+local result. Still open as listed above: the team-server log, the #15 review and the
+#25 roster entry. The fit took about 1.6 s, which narrows open item (5) to the timed run.
+
+### D22-02 — Diagnostics logged by the shared harness
+
+- Recorded: 2026-11-26. Owner: SpiralSky. Affected PBIs: #22 (AC2).
+- Decision: `training.train` logs, for every run (v1, v2 and all other candidates), a
+  precision-recall curve, a confusion matrix at K and errors by country, payment method and
+  order-value band as MLflow table artifacts under `diagnostics/`
+  (`diagnostics.py`). Bands are `[0,3)`, `[3,5)`, `[5,8)`, `[8,13)`, `[13,30)`, `[30,∞)` and
+  `missing`, the ones in model-v2-diagnosis.md, stated in the `order_value_bands` tag.
+- Reason: AC2 needs both versions to log the same evidence; one code path keeps v1 and v2
+  comparable. Slices use the daily top-K selection, so they add up to `fraud_caught_at_k`.
+- Alternatives: a separate v2-only logger (drifts from v1); PNG figures (matplotlib is a dev
+  dependency only, and tables stay machine-readable). Payment slices list every method, not
+  only those with at least 1,000 orders.
+- Impact: runs upload five small extra artifacts; the PR curve is thinned to 500 points.
+- Settled: table form, bands, thinning. Open: whether the team wants a figure rendering in a
+  notebook (needs the owner's preview approval).
+
+## D22-03 — The order's country and training-only recency weighting
+
+- Recorded: 2026-11-26. Updated: 2026-11-28. Owner: Glowing6635 (SpiralSky to review). Affected PBIs: #22, #15,
+  #25. Amends D4-01 and D4-02, which keep `country_code` as a key only.
+- Decision: version 2 of the boosted-trees candidate (#14, #142) gives the model the order's
+  `country_code` as a fifth input, beside D4-01's four order columns, and applies training-only
+  14-day exponential recency decay weights (`0.5 ** (age_days / 14)` from the latest training
+  `order_date`). The harness adds both only when requested (`country_input=True`,
+  `recency_half_life_days=14`, via `training.compare_country` and `uv run train
+  boosted-trees-country`), so v1, the baseline and every other candidate keep the four columns
+  and uniform training weights, and their logged runs still reproduce. Validation orders are
+  never weighted. The customer table's `country_code` stays a key.
+- Reason:
+  1. **Country input.** Like D4-01's four columns, this rests on an **engineering assumption**,
+     not Operations confirmation: the order's country is known when the order is placed, because
+     it is the marketplace the order is placed in. Without it, v1 can't tell a risky order in
+     Pakistan from the same order in the Philippines, and payment method can't stand in for
+     country: payment on delivery (42% of all fraud) and credit card are used in all five
+     countries. On the validation window (K = 250 a day, seed 0), the Philippines (5.9% fraud)
+     took 649 of v1's 5,250 places and v1 caught 83 fraud with them, precision 0.13; Pakistan's
+     precision was 0.68. Two changes on the four columns caught less than v1: native category
+     splits 2,884 and 300 trees at learning rate 0.05 2,876, against v1's 2,893.
+  2. **Training-only recency weighting.** Kickoff EDA (#3) found a sharp fraud surge from mid-March
+     2023 onward, concentrated in Pakistan (21.1% before 13 March to 38.1% from 13 March inside
+     the training window) and Bangladesh (25.6% to 37.8%), while the Philippines fell (9.3% to
+     7.3%). Uniform training weights average 4.5 months together and under-weight the current
+     regime. Chosen strictly inside the training window using an inner temporal holdout
+     (train `[2022-11-12, 2023-03-06)` -> inner validation `[2023-03-06, 2023-03-27)`, K = 250),
+     exponential decay raised inner-validation fraud caught from 2,939 (uniform, AP 0.4143) to
+     2,990 (30-day half-life), 3,031 (21-day) and 3,058 (14-day, +119, AP 0.4297). A 14-day
+     half-life matches the two-week post-surge horizon while keeping enough effective sample
+     weight across earlier months.
+- Validation ablation (frozen validation window, K = 250 a day, seed 0, 101,190 orders, 13,066 fraud):
+
+| Variant | Fraud caught at K | Fraud caught at 2K | Average precision | Saved size |
+| --- | ---: | ---: | ---: | ---: |
+| v1: 4 order columns, uniform | 2,893 | 4,370 | 0.3716 | 1.03 MB |
+| v2a: + `country_code`, uniform | 3,272 (+379) | 5,476 | 0.4663 | 1.04 MB |
+| v2b: + `country_code` + 14-day recency | 3,403 (+510) | 5,550 | 0.4899 | 1.04 MB |
+
+- Cost: under one shared K (D5-01), v2b gives the Philippines 35 places (14 fraud caught,
+  precision 0.40) instead of v1's 649 (83 caught, precision 0.13), because one shared K favours
+  Pakistan (3,639 places, 2,497 caught, precision 0.69) and Bangladesh (1,260 places, 720 caught,
+  precision 0.57), where fraud is densest. Malaysia (175 places, 95 caught, precision 0.54) and
+  Thailand (141 places, 77 caught, precision 0.55) also get fewer but higher-precision places.
+  A 14-day half-life adapts faster to shifts, but if a short spike reverses, recent weights can
+  overshoot until new batches arrive.
+- Alternatives: a K per country (outside #22; D5-01 rejected it); customer-history counts
+  (D22-01), which are SpiralSky's change for his own candidate and depend on unconfirmed
+  customer linkage and 30-day label delay (D4-02, D4-04); extra engineered ratios and frequency
+  encodings on the five placement-time columns (offline validation caught 3,392, below the
+  simpler one-hot pipeline's 3,403).
+- Scoring: `training.score_labelled_rows` gives `country_code` to any model fitted with it,
+  so per-batch retraining (#25) can score v2 as the champion. Recency weights apply during
+  training only, so scoring needs no extra inputs or date logic.
+- Logged evidence (commit `7311e9c4a372b3663148899a4225ad7db3adafa6`, `git_dirty=False`, team MLflow `fraud-prediction` experiment):
+  - Parent run: `40595dfd5d4c464288338d95ec2312cf`
+  - `v1 order columns`: `6df17fe9a7264709a77dcf8e9bafe09a` (`2,893` caught at K, `4,370` at 2K, AP `0.3716`, `1,034,178` bytes)
+  - `v2 country input`: `12211efba1a9439894aba6b331ac7bae` (`3,272` caught at K, `5,476` at 2K, AP `0.4663`, `8.39` s fit, `1,045,485` bytes)
+  - `v2 country input + 14d recency`: `b2bd3d5fa09c40eb8a0dc25494615377` (`3,403` caught at K, `5,550` at 2K, AP `0.4899`, `7.59` s fit, `1,046,058` bytes)
+  - All three children have `champion_eligible=True` and all five `diagnostics/` tables uploaded. `uv run train rerun b2bd3d5fa09c40eb8a0dc25494615377 --data-dir data` passed (`fraud_caught_at_k=3403`, `average_precision=0.48989026476714387`, `same_commit=True`, `reproduced=True`).
+- Open: `ModelSpec` fields for `country_input` and `recency_half_life_days` and `retrain.py` wiring merged with PR #187 (#27). On 28 Nov 2026, `v2 country input + 14d recency` (`b2bd3d5fa09c40eb8a0dc25494615377`) was promoted to `v5` (`champion`) and `v2 country input` (`12211efba1a9439894aba6b331ac7bae`) to `v6` (`challenger`) in `fraud-candidate`, with `move_champion` rollback (`v5` to `v6` to `v5`) and `models:/fraud-candidate@champion` reload verified (`sample_proba=0.609803`). Superseded on 29 Nov 2026 by joint acceptance in `D22-04`.
+
+## D22-04 — Joint preparation of combined v2 (country input, 14-day recency, and 30-day customer history)
+
+- Settled: 2026-11-29. Owners: Glowing6635 and SpiralSky. Affected PBIs: #22, #15, #25, #23, #27, #33.
+- Decision: prepare and evaluate the combined candidate pairing D22-01 (`n_prior_orders`, `n_prior_labelled_30d`, `n_prior_fraud_30d` using `ASSUMED_LABEL_DELAY_DAYS = 30`) with D22-03 (`country_code` + training-only 14-day exponential recency decay) for `#22` review and `#27` rehearsal, while keeping `fraud-candidate` `v5` untouched as `champion` and `config/final_test.toml` locked at `v5` until both engineers confirm the champion, scoring mode, and freeze commit.
+- Reason: validation ablation (frozen `#6` windows, K = 250/day, seed 0) raised fraud caught from `3,403` (`64.8%` P@250, AP `0.4899`) to `3,625` (`69.0%` P@250, AP `0.5367`, `5,933` at 2K) with ~15s training+history build and ~1 MB model size, while preserving strict 30-day label delay and zero test-window leakage.
+- Wiring: `training.score_labelled_rows`, `retrain.py` (`ModelSpec.history=True`, `team_evaluation_inputs`, champion scoring with `history_rows`), `review_queue.py` (prior analysis-window customer history lookup inside `write_queue`), and `final_test.py` (strictly delayed prior-history computation in `_features`) produce identical history counts on the same sample orders.
+- Live review & rerun verification (29 Nov 2026, clean commit `aeb5f6c31f90650c1f460f8e36a507da696e8893`, `git_dirty=False`, team MLflow `fraud-prediction` experiment):
+  - Parent run: `e9ad83378d174999a9b132fa2a44c7f6` (`HistGradientBoostingClassifier: v2 combined country, recency and history`)
+  - Baseline child (`v2 country + 14d recency`): `88a2a587ffe34d5980c739f6d10f57a9` (`3,403` caught at K, `5,550` at 2K, AP `0.4899`)
+  - Combined child (`v2 combined country + 14d recency + 30d history`): `319d13f11eb246e5b5ff625589d356fd` (`3,625` caught at K, `5,933` at 2K, AP `0.5367`, `1,055,608` harness bytes, `1,055,770` artifact bytes, `models:/m-0fd928a247ea4369a3feb9d16215bbcd`)
+  - `uv run train rerun 319d13f11eb246e5b5ff625589d356fd --data-dir data`: passed (`fraud_caught_at_k=3625`, `average_precision=0.536712310436131`, `same_commit=True`, `reproduced=True`).
+  - Read-only `uv run champion-pick --k 250` Comparison ID: `b41f2824370818b2b5316674c8994ddeddfd6d79c659f230d11bc4e4c63586a9` (ranked `#1`; `fraud-candidate@champion` kept untouched at `v5` with `v6` as `@challenger` pending joint review).
+  - Three-way scoring parity verified across `training.score_labelled_rows`, `final_test._features`, and `review_queue` both in `test_customer_history.py` and across 5 live validation orders (`order_date = 2023-04-09`, non-zero 30-day counts matching identically).
+- Pick and registration (29 Nov 2026): SpiralSky chose the combined child `319d13f11eb246e5b5ff625589d356fd` over `v5`, since it caught 222 more frauds at K and had the better AP on the same comparison. Its logged model was registered as `fraud-candidate` `v7` (`READY`, source `models:/m-0fd928a247ea4369a3feb9d16215bbcd`) with no alias, and the aliases read back unchanged: `champion` is `v5` and `challenger` is `v6`. The scoring mode is `as_trained`, and the freeze commit is `aeb5f6c31f90650c1f460f8e36a507da696e8893`. `config/final_test.toml` still names `v5` and `config/time_split.toml` is still locked, so #23 waits for SpiralSky's explicit go-ahead and a commit that changes the version to `7`. The daily review queue never reads `is_fraud` of the order it ranks. A model that uses customer history, such as `v7`, also reads `is_fraud` for the same customer's earlier orders, but only labels more than 30 days older than the scored order (D22-01), so the rule that scoring never reads the order's own label still holds. The test with a login that cannot read `is_fraud` covers `v5`, and `test_write_queue_computes_delayed_customer_history` covers the history lookup.
 
 ## D24-01: The rehearsal reset refuses by name, not by a list of team resources
 
@@ -910,3 +1101,30 @@ keeping the unweighted default while production weighting remains open.
 - Alternative if the accepted champion binding changes: pin the accepted
   artifact and repeat score parity and the report for criteria 4–6.
   Regenerate the report if the loyalty definition changes.
+
+## D23-01: The final test-window scoring is frozen by a commit and runs once
+
+- Recorded: 2026-11-26. Accountable engineer: Glowing6635. Affected PBIs: #23,
+  #25 (release mode). No test-window row was read for this entry.
+- Decision: `uv run final-test` scores the model version and the rule set in
+  `config/final_test.toml` on the D6-01 test window. That file holds K, X, the
+  loyal count and whether the model is scored as trained or refit on training
+  plus validation rows. It runs only from a clean git tree, with K and the loyal
+  count equal to the code's and `final_evaluation_enabled = true`. Test rows come
+  from the base CSV files through the `final_evaluation` route. Every check that
+  reads no test row runs first; the run tagged `final_test = true` is created
+  just before the first test row is read, and any earlier such run in the
+  MLflow store, in any experiment and failed or deleted included, stops a
+  second attempt.
+- Reason: a commit records the frozen values and the as-trained or refit choice
+  before any test result exists. Counting a failed attempt keeps a crash after
+  the test rows were seen from turning into a quiet second try, and creating the
+  tagged run late lets a mistake found before then be fixed. The CSV files are
+  what the champion and the rule were fitted on, and the rule needs customers'
+  first-order dates and loyalty history.
+- Alternatives not taken: reading test rows from RDS (needs the live server and
+  adds a second source); the moving `champion` alias (the file names a version);
+  an override flag for a second run (a rerun needs a new entry here saying
+  why, and then the old run's `final_test` tag changed by hand).
+- Limit: "once" holds within one MLflow store, so the real run goes to the
+  team's server only ([final-test.md](final-test.md)).

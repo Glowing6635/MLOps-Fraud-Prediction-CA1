@@ -13,11 +13,14 @@ The trusted, importable input factory returns `EvaluationInputs` with the
 expected engineer roster, the candidate manifest, the frozen #6 validation
 frame, K, and the fitted #15 champion and its run ID.
 Use a fresh estimator factory per manifest entry, such as #14's order-only
-pipeline factories, and pass the stored estimator parameter overrides in
-`ModelSpec.params`. Factory defaults supply the other stored settings. Include
-each logged #22 candidate version as its own entry when available. Both the
-champion and candidates must accept the same four order features. The command
-checks manifest coverage against the supplied roster before reading data.
+pipeline factories or #22's boosted-trees candidate, and pass any stored
+estimator parameter overrides in `ModelSpec.params`, `country_input=True`, or
+`recency_half_life_days` (D22-03). `team_evaluation_inputs` provides the team's
+two-candidate manifest (`boosted-trees-v2` with country input and 14-day recency
+decay, and `baseline-logistic`). Candidates accept the four order features plus
+`country_code` when `country_input=True`; the champion may also take the order's
+country, which `score_labelled_rows` adds for a model fitted with it. The
+command checks manifest coverage against the supplied roster before reading data.
 
 The #20/#154 reader fetches order records once with the #6 `train` SQL
 predicate. An aggregate query in the same repeatable-read transaction counts
@@ -28,8 +31,9 @@ omitted from fits. Old and new counts are eligible, valid-label orders from
 other batches and the invocation's batch, respectively. The command prints
 these counts and records them on every successful candidate run.
 
-Every candidate and the champion use the shared harness's order features and
-top-K evaluator on the same validation frame. Each candidate run records its
+Every candidate and the champion use the shared harness's features (the order
+features, plus the country for a model fitted with it) and top-K evaluator on
+the same validation frame. Each candidate run records its
 scores, champion run ID and scores, score deltas, validation digest and
 estimator parameters. The command reports a failed candidate, attempts the
 remaining candidates, and exits 1 if any candidate failed. Evaluation runs
@@ -39,7 +43,7 @@ The shared [D27-01 train-and-log target](decision-log.md#d27-01-wall-clock-budge
 is **85 seconds** across all candidates, including scoring, serialization, and
 MLflow artifact uploads. The command reports the stage's elapsed wall time.
 The real input factory, live #24 rehearsal and demo-machine timing remain
-partial. Release mode depends on #23's final evaluation.
+partial. Release mode depends on #23's [final evaluation](final-test.md) being run.
 
 ## Shared training harness
 

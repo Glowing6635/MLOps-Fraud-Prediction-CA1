@@ -78,3 +78,13 @@ evidence for the elected pair remain outstanding. The team MLflow custodian
 controls source access. SpiralSky coordinates the authorized operation and its
 verification. See [D15-05](decision-log.md#d15-05--local-rehearsal-requires-the-original-packages)
 for the remaining access and operator checks.
+
+## 6. Second review (Sprint 3, 29 Nov 2026)
+
+The second review compared the champion, `fraud-candidate` `v5`, with the combined candidate from [D22-04](decision-log.md), using the same validation window, K = 250 and seed 0. The combined model caught 3,625 frauds at K against 3,403 for `v5`, which is 222 more, and its average precision was 0.5367 against 0.4899. It caught 5,933 at 2K. A read-only `champion-pick --k 250` ranked it first.
+
+SpiralSky chose the combined candidate on 29 Nov 2026. Its logged model is registered as `fraud-candidate` `v7` with no alias, so `champion` is still `v5` and `challenger` is still `v6`. The champion alias moves only after both engineers agree the version, scoring mode and freeze commit for #23, as D22-04 records.
+
+The combined model was timed with the rest of the pipeline. The training list that `run-batch` retrains includes it (`team_evaluation_inputs` in `retrain.py`), so the later rehearsals on 29 Nov trained and logged it, and those runs took between 2:16 and 3:05 in total ([failure log](failure-log.md)). The hotspot rehearsal is not done, so the timed check is not complete for the demo network.
+
+The review was made by messages and a read-only comparison, so this repository holds no minutes of a meeting.

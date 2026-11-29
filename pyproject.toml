@@ -27,10 +27,13 @@ rds-schema = "mlops_fraud_prediction_ca1.rds_schema:main"
 train = "mlops_fraud_prediction_ca1.training:main"
 load-batch = "mlops_fraud_prediction_ca1.loading:main"
 run-batch = "mlops_fraud_prediction_ca1.batch:main"
+review-queue = "mlops_fraud_prediction_ca1.review_queue:main"
+restart-drill = "mlops_fraud_prediction_ca1.restart_drill:main"
 retrain-batch = "mlops_fraud_prediction_ca1.retrain:main"
 rehearsal-reset = "mlops_fraud_prediction_ca1.rehearsal_reset:main"
 rule-report = "mlops_fraud_prediction_ca1.rule_report:main"
 champion-scores = "mlops_fraud_prediction_ca1.champion_scores:main"
+final-test = "mlops_fraud_prediction_ca1.final_test:main"
 
 [build-system]
 requires = ["uv_build>=0.12.4,<0.13.0"]
@@ -58,6 +61,7 @@ extend-select = ["I", "B", "UP", "T20"]
 "src/mlops_fraud_prediction_ca1/rds_schema.py" = ["T201"]
 "src/mlops_fraud_prediction_ca1/training.py" = ["T201"]
 "src/mlops_fraud_prediction_ca1/loading.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/restart_drill.py" = ["T201"]
 "src/mlops_fraud_prediction_ca1/retrain.py" = ["T201"]
 "src/mlops_fraud_prediction_ca1/champion_scores.py" = ["T201"]
 

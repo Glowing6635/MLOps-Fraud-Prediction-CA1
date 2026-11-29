@@ -11,8 +11,11 @@ from importlib import import_module
 import pandas as pd
 
 from .champion import SIZE_NOTE_BYTES
+from .customer_history import HISTORY_COLUMNS
+from .models import baseline_model, boosted_trees_model
 from .rds_reads import read_training_snapshot
 from .splitting import split_orders
+from .top_k import K
 
 TRAIN_AND_LOG_SECONDS = 85
 MAX_ARTIFACT_BYTES = SIZE_NOTE_BYTES  # 50,000,000 bytes, as in D15-03
@@ -24,6 +27,39 @@ class ModelSpec:
     owner: str
     build: Callable[[], object]
     params: Mapping[str, object] = field(default_factory=dict)
+    history: bool = False
+    country_input: bool = False
+    recency_half_life_days: float | None = None
+
+
+def team_evaluation_inputs(
+    validation_rows: pd.DataFrame,
+    *,
+    champion_run_id: str,
+    champion_model: object,
+    k: int = K,
+    seed: int | None = 0,
+) -> "EvaluationInputs":
+    """Build the team candidate manifest: Glowing6635 combined v2 boosted trees and SpiralSky baseline."""
+    return EvaluationInputs(
+        models=(
+            ModelSpec(
+                "boosted-trees-v2",
+                "Glowing6635",
+                boosted_trees_model,
+                history=True,
+                country_input=True,
+                recency_half_life_days=14.0,
+            ),
+            ModelSpec("baseline-logistic", "SpiralSky", baseline_model),
+        ),
+        engineers=("Glowing6635", "SpiralSky"),
+        validation_rows=validation_rows,
+        k=k,
+        champion_run_id=champion_run_id,
+        champion_model=champion_model,
+        seed=seed,
+    )
 
 
 @dataclass(frozen=True)
@@ -103,7 +139,13 @@ def retrain(
     validation_hash = hashlib.sha256(
         validation.to_csv(index=False).encode()
     ).hexdigest()
-    champion = score_rows(inputs.champion_model, validation, k=inputs.k)
+    champion_features = set(getattr(inputs.champion_model, "feature_names_in_", ()))
+    if champion_features & set(HISTORY_COLUMNS):
+        champion = score_rows(
+            inputs.champion_model, validation, k=inputs.k, history_rows=train_rows
+        )
+    else:
+        champion = score_rows(inputs.champion_model, validation, k=inputs.k)
     champion_caught = champion.at_k.fraud_caught
     champion_ap = champion.average_precision
     if champion_ap is None:
@@ -113,7 +155,8 @@ def retrain(
         caught = result.report.at_k.fraud_caught
         ap = result.report.average_precision
         return {
-            **counts,
+            # The harness logs train_orders itself, with the same count.
+            **{name: value for name, value in counts.items() if name != "train_orders"},
             "champion_fraud_caught_at_k": champion_caught,
             "champion_average_precision": champion_ap,
             "fraud_caught_at_k_delta": caught - champion_caught,
@@ -125,6 +168,15 @@ def retrain(
         name = f"{spec.name}-{batch_id}-{etl_run_id}"
         try:
             estimator = spec.build().set_params(**spec.params)
+            extra_train_kwargs = {}
+            if spec.history:
+                extra_train_kwargs["history"] = True
+            if spec.country_input:
+                extra_train_kwargs["country_input"] = True
+            if spec.recency_half_life_days is not None:
+                extra_train_kwargs["recency_half_life_days"] = (
+                    spec.recency_half_life_days
+                )
             run_id, result = train_candidate(
                 estimator,
                 k=inputs.k,
@@ -142,6 +194,7 @@ def retrain(
                     "champion_run_id": inputs.champion_run_id,
                     "validation_sha256": validation_hash,
                 },
+                **extra_train_kwargs,
             )
             report.results[spec.name] = {
                 **comparison(result),

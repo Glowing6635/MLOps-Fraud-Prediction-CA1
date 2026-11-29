@@ -84,13 +84,17 @@ def load_batch(engine: Engine, batch: Batch) -> LoadReport:
     with engine.begin() as connection:
         connection.exec_driver_sql(_STRICT)
         _add_batch(connection, batch.batch_id)
-        stored_customers = _select(
-            connection, "SELECT customer_id, batch_id FROM customers"
+        customer_ids = _unique_ids(
+            pd.concat(
+                [_id(customers["customer_id"]), _id(labels["customer_id"])],
+                ignore_index=True,
+            )
         )
-        stored_orders = _select(connection, "SELECT country_code, order_id FROM orders")
-        stored_labels = _select(
-            connection, "SELECT country_code, order_id, is_fraud FROM labels"
-        )
+        stored_customers = _select_customers(connection, customer_ids)
+        order_pairs = _unique_pairs(orders, labels)
+        stored_orders = _select_orders(connection, order_pairs)
+        label_pairs = _unique_pairs(labels)
+        stored_labels = _select_labels(connection, label_pairs)
 
         in_this_batch = stored_customers["batch_id"].eq(batch.batch_id)
         new_customers = ~_id(customers["customer_id"]).isin(
@@ -194,9 +198,84 @@ def _add_batch(connection: Connection, batch_id: str) -> None:
         )
 
 
-def _select(connection: Connection, query: str) -> pd.DataFrame:
-    result = connection.exec_driver_sql(query)
-    return pd.DataFrame(result.fetchall(), columns=list(result.keys()))
+_LOOKUP_CHUNK = 1_000
+
+
+def _unique_ids(series: pd.Series) -> list[str]:
+    return [value for value in pd.unique(series.dropna()) if value != ""]
+
+
+def _unique_pairs(*frames: pd.DataFrame) -> list[tuple[str, str]]:
+    pairs: dict[tuple[str, str], None] = {}
+    for frame in frames:
+        if frame.empty:
+            continue
+        ccs = frame["country_code"]
+        oids = _id(frame["order_id"])
+        for cc, oid in zip(ccs, oids, strict=True):
+            if pd.notna(cc) and pd.notna(oid) and oid != "":
+                pairs[(str(cc), str(oid))] = None
+    return list(pairs)
+
+
+def _select_customers(connection: Connection, customer_ids: list[str]) -> pd.DataFrame:
+    columns = ["customer_id", "batch_id"]
+    if not customer_ids:
+        return pd.DataFrame(columns=columns)
+    frames = []
+    for start in range(0, len(customer_ids), _LOOKUP_CHUNK):
+        chunk = customer_ids[start : start + _LOOKUP_CHUNK]
+        placeholders = ", ".join(["%s"] * len(chunk))
+        result = connection.exec_driver_sql(
+            f"SELECT customer_id, batch_id FROM customers WHERE customer_id IN ({placeholders})",
+            tuple(chunk),
+        )
+        frames.append(pd.DataFrame(result.fetchall(), columns=columns))
+    return (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=columns)
+    )
+
+
+def _select_by_pairs(
+    connection: Connection,
+    table: str,
+    select_cols: list[str],
+    pairs: list[tuple[str, str]],
+) -> pd.DataFrame:
+    if not pairs:
+        return pd.DataFrame(columns=select_cols)
+    frames = []
+    cols_sql = ", ".join(select_cols)
+    for start in range(0, len(pairs), _LOOKUP_CHUNK):
+        chunk = pairs[start : start + _LOOKUP_CHUNK]
+        placeholders = ", ".join(["(%s, %s)"] * len(chunk))
+        flat_params = tuple(item for pair in chunk for item in pair)
+        result = connection.exec_driver_sql(
+            f"SELECT {cols_sql} FROM {table} WHERE (country_code, order_id) IN ({placeholders})",
+            flat_params,
+        )
+        frames.append(pd.DataFrame(result.fetchall(), columns=select_cols))
+    return (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=select_cols)
+    )
+
+
+def _select_orders(
+    connection: Connection, pairs: list[tuple[str, str]]
+) -> pd.DataFrame:
+    return _select_by_pairs(connection, "orders", ["country_code", "order_id"], pairs)
+
+
+def _select_labels(
+    connection: Connection, pairs: list[tuple[str, str]]
+) -> pd.DataFrame:
+    return _select_by_pairs(
+        connection, "labels", ["country_code", "order_id", "is_fraud"], pairs
+    )
 
 
 def _id(values: pd.Series) -> pd.Series:
