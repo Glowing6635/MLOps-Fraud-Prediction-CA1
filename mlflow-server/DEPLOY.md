@@ -81,7 +81,7 @@ MLFLOW_TEAM_REDEPLOY=1 EB_ENV_NAME=mlflow SSM_PREFIX=/mlflow/ ./deploy.sh sp-buy
 | --- | --- |
 | Application and environment | `mlflow-server` and explicit `EB_ENV_NAME` |
 | Parameter Store path | Explicit `SSM_PREFIX`. Use `/mlflow-<env>/` for disposable deployments. |
-| Disposable instance group | Dedicated `DB_CLIENT_SG` attached in its VPC and available default-for-AZ subnets |
+| Disposable instance group | Dedicated `DB_CLIENT_SG` attached in its VPC and available default-for-AZ subnets in zones offering `t3.small` |
 | Region | `us-east-1` (override with `AWS_DEFAULT_REGION` to match the resources and image) |
 | Platform and capacity | Docker, single instance, `t3.small` (2 GB) |
 | Service role and instance profile | Existing sandbox `LabRole` and `LabInstanceProfile` |
@@ -96,9 +96,11 @@ container. On creation, the script resolves the DB client's security group
 in the deployment region and sets `VPCId`, `Subnets`, and
 `AssociatePublicIpAddress` in the
 [Beanstalk VPC namespace](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/command-options-general.html#command-options-general-ec2vpc).
-The sandbox session needs `ec2:DescribeSecurityGroups` and
-`ec2:DescribeSubnets`. Launch stops if the VPC or its available default-for-AZ
-subnets cannot be resolved.
+It keeps only the subnets in zones that offer `t3.small`, since Beanstalk
+rejects the whole list if one zone lacks it. The sandbox session needs
+`ec2:DescribeSecurityGroups`, `ec2:DescribeSubnets` and
+`ec2:DescribeInstanceTypeOfferings`. Launch stops if the VPC or its available
+default-for-AZ subnets in those zones cannot be resolved.
 
 For a disposable redeploy, reuse the same target variables and omit `--create-only`. Before running
 `eb deploy`, the script checks the CNAME and uses the AWS CLI to verify the
@@ -425,7 +427,8 @@ create_trial_bucket
 SecureStrings and write to the new bucket. The script runs
 `eb init mlflow-server --platform docker --region us-east-1` when needed.
 The platform skips SSH and CodeCommit prompts. The script attaches the DB
-group and sets its VPC and available default-for-AZ subnets at creation.
+group and sets its VPC and the available default-for-AZ subnets in zones
+offering `t3.small` at creation.
 It waits up to 18 minutes. `--create-only` refuses reuse.
 
 ```bash
