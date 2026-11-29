@@ -9,7 +9,7 @@ Product Owner assumption with no source (D5-01, D18-04).
 
 The first review used rehearsal runs from commit `77837c6` in the
 `laneA-live` experiment on the team MLflow server. The registration column
-records the versions created for that review.
+records which candidates were registered for that review.
 
 | Rank | Run | Fraud caught at K | Average precision | Registered |
 |---|---|---|---|---|
@@ -17,7 +17,9 @@ records the versions created for that review.
 | 2 | RandomForestClassifier: customer columns compared (9a40f8f5e35a48ddb39a97f9f052dcad) | 2811 | 0.3495 | yes |
 | 3 | ExtraTreesClassifier: customer columns compared (8af9db9f95e543cfbfebdef82545322c) | 2695 | 0.3434 | no |
 
-First-review champion: HistGradientBoostingClassifier: customer columns compared (9c3a59771cf8499d92972f5c7873e280): more fraud caught at K.
+HistGradientBoostingClassifier caught 82 more fraud cases than Random Forest
+at the same daily review capacity. [D15-02](decision-log.md#d15-02--rank-for-review-and-qualify-retraining-separately)
+records the ranking rule.
 
 Exploratory (with-customer-columns) runs are not eligible. Differences with and
 without those columns: boosted trees +161, random forest +14, extra trees -81 fraud
@@ -60,30 +62,40 @@ ExtraTreesClassifier (`8af9db9f`, 23,109,193 artifact bytes) as challenger.
 The historical Random Forest v2 measured 187,236,750 bytes in the harness and
 exceeds the 50,000,000-byte limit for this election.
 
-## 5. Team registry status
+The dated sign-off establishes the acting analyst and the selections. The
+available review records do not establish that the choice was made early in
+Sprint 2. That part of criterion 3 remains open.
 
-The [historical team registry record](champion.md#team-registry-record) documents
-`fraud-candidate` champion v1, challenger v2 and the verified rollback with
-previous-champion tags 2/1. At 03:58 UTC on 2026-11-28, SpiralSky gave a
-shared-trial instruction to preserve those aliases and tags and permit one
-attempt before 04:15 UTC to register Extra Trees as an unaliased candidate.
-That direction was limited to the trial. In the 12:42 UTC PR #171 review,
-Glowing6635 reiterated the recommendation to register Extra Trees under
-D15-03. SpiralSky directed the temporary retention of the historical
-versions for the trial. The local SQLite procedure in D15-05 rehearses
-registration and rollback before work on the team registry.
+## 5. Sprint 2 election and team registry status
 
-A READY Extra Trees version on the team registry and verified alias and rollback
-evidence for the elected pair remain outstanding. The team MLflow custodian
-controls source access. SpiralSky coordinates the authorized operation and its
-verification. See [D15-05](decision-log.md#d15-05--local-rehearsal-requires-the-original-packages)
-for the remaining access and operator checks.
+The [historical registry record](champion.md#team-registry-record) and
+[retained-trial rollback](champion.md#verified-retained-trial-rollback) cover
+HistGB v1 and Random Forest v2. The later comparison preserves the raw
+validation ranking and applies the
+[D15-03 size rule](decision-log.md#d15-03--register-the-best-two-ranked-models-within-50-mb)
+to the election. HistGB (rank 1, 2,893 caught at K, 1,032,894 artifact bytes)
+and Extra Trees (rank 3, 2,695 caught, 23,109,193 artifact bytes) were the two
+highest-ranked candidates within the limit. Random Forest (rank 2, 2,811 caught)
+measured 187,236,750 bytes in the harness.
+
+On 29 November, the team registry readback found the approved Extra Trees run
+registered as READY v4 without an alias. The Product Owner directed the team to
+retain the observed `champion` v5 and `challenger` v6 bindings. The approved
+Sprint 2 challenger therefore remains unaliased. The
+[dated evidence](evidence/15-registry-status-2026-11-29.md) records the exact run
+IDs and criterion status. See
+[D15-07](decision-log.md#d15-07--retain-v5-and-v6-and-record-extra-trees-v4).
 
 ## 6. Second review (Sprint 3, 29 Nov 2026)
 
 The second review compared the champion, `fraud-candidate` `v5`, with the combined candidate from [D22-04](decision-log.md), using the same validation window, K = 250 and seed 0. The combined model caught 3,625 frauds at K against 3,403 for `v5`, which is 222 more, and its average precision was 0.5367 against 0.4899. It caught 5,933 at 2K. A read-only `champion-pick --k 250` ranked it first.
 
-SpiralSky chose the combined candidate on 29 Nov 2026. Its logged model is registered as `fraud-candidate` `v7` with no alias, so `champion` is still `v5` and `challenger` is still `v6`. The champion alias moves only after both engineers agree the version, scoring mode and freeze commit for #23, as D22-04 records.
+SpiralSky chose the combined candidate on 29 November 2026. It was registered
+as `fraud-candidate` v7 without an alias. The
+[#23 freeze](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/e7fecbbb865181db6fbbd14fd2647eefd4d2b01f/config/final_test.toml)
+pins numeric v7 in `as_trained` mode. The reported assessment used that
+binding. The [dated evidence](evidence/15-registry-status-2026-11-29.md#sprint-3-assessment)
+records the run identity.
 
 The combined model was timed with the rest of the pipeline. The training list that `run-batch` retrains includes it (`team_evaluation_inputs` in `retrain.py`), so the later rehearsals on 29 Nov trained and logged it, and those runs took between 2:16 and 3:05 in total ([failure log](failure-log.md)). The hotspot rehearsal is not done, so the timed check is not complete for the demo network.
 

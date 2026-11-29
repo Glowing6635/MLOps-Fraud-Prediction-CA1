@@ -99,13 +99,16 @@ The final champion and the rule are scored once, by the team, with `uv run final
 ## Running a batch
 
 `uv run run-batch` loads a batch from three URLs, retrains and reports, as the README's "Batch command" says.
+Set the [frozen evaluation pins](retraining.md#frozen-evaluation-for-run-batch)
+before the first invocation. For later batches after the holdout unlock, follow
+[Released batches](retraining.md#released-batches).
 
 The command first prints the target database host, database name and MLflow experiment, and the run's `etl_run_id`, which tags every MLflow run it logs. It then runs five stages and prints each one's time against its budget (D27-01 in `docs/decision-log.md`), with `OVER BUDGET` after any that overran:
 
-1. Fetch and validate: downloads and checks the three files, then prints the batch ID and the rows in each file, which is the batch size for timing.
+1. Fetch and validate: checks the mode gates and frozen validation and champion pins, downloads and validates the three files, and prints the batch ID and each file's row count for timing.
 2. Clean and load: cleans the batch and loads it as `uv run load-batch` does ("Loading a batch" above).
-3. Read training data: reads the labelled training snapshot (`read_training_snapshot`) and validation window from the database.
-4. Train and log: retrains each team candidate in `retrain.team_evaluation_inputs` against `fraud-candidate@champion` (#25) and logs them to MLflow.
+3. Read training data: reads one labelled training snapshot using the selected mode.
+4. Train and log: retrains each team candidate in `retrain.team_evaluation_inputs` against the pinned registered champion (#25) on the frozen validation export and logs them to MLflow.
 5. Report: prints each table's rows before and after, the number of MLflow runs logged with this `etl_run_id`, and a link that lists them on the MLflow server.
 
 It ends with the total time against the 180-second limit. That total starts after the settings are read, so it leaves out start-up. A failed stage prints `failed after` with its time against its budget, the total follows, and the command exits with status 1. A failure before the load ends leaves the database as it was. Running the command again for a loaded batch adds no rows and logs new runs.
@@ -159,7 +162,20 @@ Before each deadline, back up the `fraud`, `mlflow` and `mlflow_auth` databases 
 
 Each machine that will run the drill, which is each engineer's laptop and the demo machine, runs `uv run redeploy-check record` once, because the drill reads the `output/redeploy_check.json` it saves there. Each time, it logs a run and registers a new version of the `redeploy-check` model, so a second engineer's run changes nothing the first relies on. Reset deletes the recorded run and model, so after a Reset, run it again before the next drill.
 
-To check that the MLflow server can be rebuilt from the repository alone (#26), run `uv run redeploy-check record`, then `./deploy.sh <bucket>` from `mlflow-server/` in Git Bash, then `uv run redeploy-check verify` and `uv run log-test-run`. On 29 Nov 2026 this deployed a new bundle with health Green, `verify` found the recorded run and model version unchanged with matching predictions, and `log-test-run` logged a run. Never terminate or recreate the environment for this check.
+For the #26 team rebuild check, run `uv run redeploy-check record` from the
+repository root. In Bash (Git Bash or WSL on Windows), run from `mlflow-server/`.
+
+```bash
+MLFLOW_TEAM_REDEPLOY=1 EB_ENV_NAME=mlflow SSM_PREFIX=/mlflow/ ./deploy.sh sp-buy-mlflow
+```
+
+The positional argument is the CNAME prefix. The script checks and retains
+the deployed artifact setting during a redeploy. Back at the repository root,
+run `uv run redeploy-check verify` and `uv run log-test-run`. In the earlier
+team redeploy on 29 Nov 2026, a new bundle reached health Green, `verify`
+found the recorded run and model version unchanged with matching predictions,
+and `log-test-run` logged a run. For a first-boot test on a separate target, use the
+[disposable Quickstart](../mlflow-server/DEPLOY.md#quickstart-disposable-environment).
 
 ## Restart drill
 
@@ -238,7 +254,12 @@ in the signing session.
 
 ## Champion alias move and rollback
 
-To move the `champion` alias to another registered version, or to roll it back, use `champion.move_champion(client, "fraud-candidate", "<version>", "reason")`. Every move records `previous_champion_version` and the reason on the new champion and gives the old champion the `challenger` alias. To roll back, read the `previous_champion_version` tag on the current champion and pass that version to the same call. Run one registry operation at a time, then read both aliases and the tag to confirm. The full steps, including a failed write, are in `docs/champion.md` under "Move the alias and roll back".
+Use the [champion rollback procedure](champion.md#move-the-alias-and-roll-back)
+with an authenticated MLflow client and a serialized, authorized registry
+operation. The [retained-trial drill](champion.md#verified-retained-trial-rollback)
+records the historical v1/v2 swap and restoration. Check the
+[current alias decision](decision-log.md#d15-07--retain-v5-and-v6-and-record-extra-trees-v4)
+before any team registry change.
 
 For an isolated local rehearsal, follow the
 [approved-pair import and alias readback steps](champion.md#rehearse-the-approved-pair-in-a-local-registry).

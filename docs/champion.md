@@ -75,19 +75,23 @@ from mlops_fraud_prediction_ca1 import champion
 champion.move_champion(client, "fraud-candidate", "<version>", "reason")
 ```
 
-This records `previous_champion_version` and the reason on the new champion and
-gives the old champion the `challenger` alias. Promoting the current challenger
-swaps the aliases. Promoting a third version displaces the existing challenger,
-whose version remains registered. To roll back the champion, read its
-`previous_champion_version` tag and pass that version to `move_champion`. The
-version you roll back from becomes the challenger. To restore an earlier
+Before moving, record both alias targets and verify the numeric versions are
+READY and resolve to their intended model sources. The move records
+`previous_champion_version` and `champion_change_reason` on the new champion
+and gives the old champion the `challenger` alias. Promoting the current
+challenger swaps the aliases. Promoting a third version displaces the existing
+challenger, whose version remains registered. To roll back the champion, read
+its `previous_champion_version` tag and pass that version and a rollback
+reason to `move_champion`. The version you roll back from becomes the challenger. To restore an earlier
 challenger as well, record its version before the move and reassign its alias
 explicitly after rollback.
 
 Serialize registry operations. The command writes `challenger` first and
 `champion` last. A failed write can leave an intermediate alias pair. Retry
-the same registration with its approved ID or repeat the same move with its
-destination and reason, then read both aliases and the previous version tag.
+the same authorized registration with its approved ID or repeat the same move
+with its destination and reason. Read both aliases after a failed write. After
+each successful move, verify both alias targets and their source bindings, plus
+the new champion's previous-version tag and change reason.
 If a registration retry reports a changed comparison, pause for review of the
 new comparison and inspect the current alias pair before another move.
 
@@ -157,8 +161,7 @@ the previous champion version on each move.
 See the [acting-analyst sign-off](model-review.md#4-criterion-3-acting-analyst-sign-off).
 Historical version 2 (random forest, `9a40f8f5e35a48ddb39a97f9f052dcad`) is
 `187,236,750` bytes in the harness (`> 50 MB`), so it no longer qualifies as
-challenger. Re-registering needs a live registry operation. The historical
-sign-off applies to the recorded pair.
+challenger under D15-03. The historical sign-off applies to the recorded pair.
 [PR #165](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/pull/165)
 is merged, and the live read-only `uv run champion-pick --k 250` rerun against
 `laneA-live` (experiment ID `2`) was completed on `2026-11-26` (see
@@ -179,27 +182,35 @@ the two elected candidates (`champion` rank 1 and `challenger` rank 3) are both
 strictly under 50,000,000 bytes; by raw validation rank, the top two do not both
 satisfy `< 50 MB`.
 
-**Registration is a separate, analyst-approved step.** Neither candidate choice
-changes the live aliases by itself. Training a lighter `< 50 MB` random forest in
-`laneA-live`, or training any run, only adds a run to the experiment; it does not
-create a `fraud-candidate` version or move the `champion`/`challenger` aliases.
-The read-only `uv run champion-pick --k 250` rerun above printed the comparison
-and its Comparison ID but wrote nothing to the registry. The last verified
-team pair was `champion` v1 (`9c3a5977…`) and `challenger` v2
-(`9a40f8f5…`, `187,236,750` bytes). The acting analyst approved the new
-comparison on 27 November. The authorized team operator can run the following
-once the protected route is available:
+### Verified retained-trial rollback
 
-```bash
-uv run champion-pick --k 250 --register fraud-candidate \
-  --approve-comparison APPROVED_ID
-```
+On 28 November 2026, the retained trial rehearsed rollback on the historical
+HistGB and Random Forest pair.
+[D15-06](decision-log.md#d15-06--retained-trial-pair-and-rollback-scope) records
+the scope of SpiralSky's approval. The state transitions below summarize
+SpiralSky's rollback guide at commit `1a0f1fc`.
 
-That command creates or reuses the `fraud-candidate` versions for the elected
-pair and sets both aliases; with D15-03's current ranking it promotes rank 3
-(`ExtraTreesClassifier`, `8af9db9f…`) to `challenger`. If instead a lighter
-random forest is trained and measured under 50,000,000 bytes, it re-enters by
-rank, so the preview (and therefore the Comparison ID) must be taken again
-before registering. Either path ends in the same approved `--register`
-operation; without it, version 2 (`187,236,750` bytes) remains the registered
-`challenger` and does not qualify.
+| Readback | `champion` | `challenger` | `previous_champion_version` on champion |
+| --- | --- | --- | --- |
+| Baseline | v1 | v2 | 2 |
+| After promoting challenger | v2 | v1 | 1 |
+| After restoring champion | v1 | v2 | 2 |
+
+Both numeric versions read back READY with stable source bindings throughout
+the drill. The promotion and restore recorded their respective change
+reasons. This drill covers the historical pair in the retained trial.
+
+### Team registry readback on 29 November 2026
+
+The [dated readback](evidence/15-registry-status-2026-11-29.md) records READY
+Extra Trees v4 from the approved Sprint 2 run and shows `champion` v5 and
+`challenger` v6 on the team registry. Under
+[D15-07](decision-log.md#d15-07--retain-v5-and-v6-and-record-extra-trees-v4),
+SpiralSky directed that v5 and v6 retain their aliases and that v4 stay
+unaliased. The generic registration command above writes both aliases. Any
+future use against the team registry requires a new authorized operation.
+
+The historical rollback drill and the Sprint 3 v5/v6 drill in
+[D22-03](decision-log.md#d22-03--the-orders-country-and-training-only-recency-weighting)
+cover their respective pairs. Evidence of rollback between the D15-03 elected HistGB and
+Extra Trees versions remains outstanding.
