@@ -334,7 +334,7 @@ def _folder_digest(folder: Path) -> str:
 
 
 def _champion_model(version, cache_dir: Path | None) -> tuple[object, str]:
-    uri = f"models:/fraud-candidate/{version.version}"
+    uri = f"models:/{version.name}/{version.version}"
     if cache_dir is None:
         return mlflow.sklearn.load_model(uri), "server"
     folder = cache_dir / "champion"
