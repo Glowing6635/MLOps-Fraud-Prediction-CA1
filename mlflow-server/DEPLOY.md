@@ -33,14 +33,29 @@ Laptops check the RDS certificate against `src/mlops_fraud_prediction_ca1/rds-gl
 
 You need Docker, and the sandbox credentials in `~/.aws/credentials`, pasted fresh each session. Tags in the `mlflow-server` ECR repository can't be overwritten, so each new image gets the next tag: `<MLflow version>-r<n>`. Then put that tag in `Dockerrun.aws.json`. From this folder:
 
+```bash
+(
+  if result=$(aws ecr describe-repositories --region us-east-1 --repository-names mlflow-server 2>&1); then
+    exit 0
+  fi
+  case "$result" in
+    *'(RepositoryNotFoundException)'*)
+      aws ecr create-repository --region us-east-1 --repository-name mlflow-server \
+        --image-tag-mutability IMMUTABLE --image-scanning-configuration scanOnPush=true ;;
+    *) printf '%s\n' "$result" >&2; exit 1 ;;
+  esac
+)
 ```
-aws ecr create-repository --repository-name mlflow-server --image-tag-mutability IMMUTABLE --image-scanning-configuration scanOnPush=true
+
+Continue with the image build only after the repository check succeeds.
+
+```
 aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin <account>.dkr.ecr.us-east-1.amazonaws.com
 docker buildx build --platform linux/amd64 --load -t <account>.dkr.ecr.us-east-1.amazonaws.com/mlflow-server:<tag> .
 docker push <account>.dkr.ecr.us-east-1.amazonaws.com/mlflow-server:<tag>
 ```
 
-The first command is needed only once. `--platform linux/amd64` matches the t3 instance, even when the laptop has an ARM processor. After changing `requirements.in`, relock with `uv pip compile requirements.in --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes --no-header -o requirements.txt`.
+`--platform linux/amd64` matches the t3 instance, even when the laptop has an ARM processor. After changing `requirements.in`, relock with `uv pip compile requirements.in --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes --no-header -o requirements.txt`.
 
 ## Deploy
 
@@ -50,26 +65,23 @@ Refresh the Learner Lab credentials in `~/.aws/credentials` and use the same san
 account and region as the published image. The script requires #147's
 `Dockerrun.aws.json` and `start.sh` in this checkout.
 
-Create the four `SecureString` parameters named in [Settings](README.md#settings)
-in the same account and region before creating an environment. Use
-`aws ssm put-parameter --name <parameter> --type SecureString --value <value>`
-with the values described there. The script passes only parameter ARNs to the
-`aws:elasticbeanstalk:application:environmentsecrets` namespace.
+For a new environment, create four `SecureString` parameters in the deployment
+account and region. The [Quickstart](#quickstart-disposable-environment) shows
+file-based entry. The script passes only the parameter ARNs to Beanstalk.
 
-From a clean checkout with the published tag selected in `Dockerrun.aws.json`:
+Use the [disposable Quickstart](#quickstart-disposable-environment) for a new
+environment. For a team redeploy, select the published tag in
+`Dockerrun.aws.json` and use the existing CNAME from `mlflow-server/`.
 
 ```bash
-cd mlflow-server
-MLFLOW_ARTIFACTS_DESTINATION=s3://example-artifact-bucket/artifacts ./deploy.sh example-mlflow
+MLFLOW_TEAM_REDEPLOY=1 EB_ENV_NAME=mlflow SSM_PREFIX=/mlflow/ ./deploy.sh sp-buy-mlflow
 ```
-
-Replace `example-artifact-bucket` and `example-mlflow` with the private S3 bucket and a free Beanstalk
-CNAME prefix. Use the existing environment's prefix for a redeploy.
 
 | Setting | Value |
 | --- | --- |
-| Application and environment | `mlflow-server` and `mlflow` (override environment with `EB_ENV_NAME`) |
-| Parameter Store path | `/mlflow/` (override with `SSM_PREFIX=/mlflow-<env>/`) |
+| Application and environment | `mlflow-server` and explicit `EB_ENV_NAME` |
+| Parameter Store path | Explicit `SSM_PREFIX`. Use `/mlflow-<env>/` for disposable deployments. |
+| Disposable instance group | Dedicated `DB_CLIENT_SG` attached on creation |
 | Region | `us-east-1` (override with `AWS_DEFAULT_REGION` to match the resources and image) |
 | Platform and capacity | Docker, single instance, `t3.small` (2 GB) |
 | Service role and instance profile | Existing sandbox `LabRole` and `LabInstanceProfile` |
@@ -82,7 +94,7 @@ template name and removes the local saved configuration on exit. Beanstalk
 pulls the image from ECR and resolves the four parameter references for the
 container.
 
-To redeploy, run `./deploy.sh <existing-cname-prefix>`. Before running
+For a disposable redeploy, reuse the same target variables and omit `--create-only`. Before running
 `eb deploy`, the script checks the CNAME and uses the AWS CLI to verify the
 seven settings in the deployed Beanstalk configuration. Both creation and
 redeploy require an artifact destination of `s3://<bucket>/artifacts` or
@@ -107,114 +119,371 @@ test whether the bucket exists or whether the service can write to it.
 
 ### Disposable environment
 
-Use a separate environment to rehearse first boot without using the team's
-databases, credentials or artifact destination. The example uses `p26-rehearsal`
-for the EB environment and `/mlflow-p26-rehearsal/` for its parameters. Pick a
-free CNAME and a globally unique private S3 bucket for this attempt. Use the
-same sandbox account and region as the published image. Confirm that the
-application, ECR image, roles and RDS instance already exist. Record the exact
-environment, CNAME, four parameter names, database names, MySQL user and bucket
-as you create them so you can clean up after a partial deployment.
+#### Quickstart: disposable environment
 
-1. Connect as RDS admin over TLS with certificate verification through the
-   [approved database access route](#scoped-lab-database-access). On the
-   existing instance, create two fresh schemas and a MySQL account scoped to
-   them. Use unique names if these example names already exist. Keep the
-   generated database password private.
+Use the team's Learner Lab in `us-east-1` and the published image in
+`Dockerrun.aws.json`. The team environment is never terminated or recreated.
+Confirm the lab owner authorizes temporary DB ingress and teardown of your
+disposable environment. Allow 18 minutes for create and at least 15 for cleanup.
 
-   ```sql
-   CREATE DATABASE mlflowp26rehearsal;
-   CREATE DATABASE mlflowp26rehearsalauth;
-   CREATE USER 'mlflowp26rehearsal'@'%' IDENTIFIED BY RANDOM PASSWORD;
-   GRANT ALL ON mlflowp26rehearsal.* TO 'mlflowp26rehearsal'@'%';
-   GRANT ALL ON mlflowp26rehearsalauth.* TO 'mlflowp26rehearsal'@'%';
-   ```
+**0. Choose the target.** Use Bash, AWS CLI v2, EB CLI 3.27.5, Python 3, curl
+and Oracle MySQL with `VERIFY_IDENTITY`. On Windows use Git Bash or WSL
+([PowerShell AWS commands](#windows-powershell-equivalents)).
+Ask the lab custodian, SpiralSky, for the current `fraud-db` `db.env` locator
+through the team's private credential channel. Get the approved account and
+attached RDS security group ID at the same time. Keep `db.env` outside Git.
 
-2. Create a dedicated, unversioned bucket with public access blocked. Use its
-   `artifacts/` prefix exclusively for this environment. Confirm
-   `LabInstanceProfile` can access the bucket and read the four SecureStrings.
-   Allow port 3306 from the ephemeral EB instance security group to RDS.
-   If Beanstalk creates that group during deploy, identify it from the
-   disposable environment's EC2 instance and add the rule from a second shell
-   while first boot waits for RDS. Record the RDS security group ID and the
-   temporary ingress rule ID as `eb_rule_id`.
-3. Create four separate SecureStrings in the sandbox account and deployment
-   region. For the two URIs, use the RDS endpoint, dedicated MySQL user and
-   corresponding database above. Follow the password URI escaping rules in
-   [Settings](README.md#settings).
+From the checkout root in a fresh lab session, set `lab_account_id` and
+`rds_sg_id` to those IDs and replace `dev` with your operator label (one to seven lowercase letters or digits).
+Continue only if `check_target` succeeds. Record the names and each successful
+creation in a private inventory. On any failure go to
+[Disposable cleanup](#disposable-cleanup).
 
-   | Parameter name | Value |
-   | --- | --- |
-   | `/mlflow-p26-rehearsal/backend-store-uri` | `mysql+pymysql://mlflowp26rehearsal:<encoded-password>@<rds-endpoint>:3306/mlflowp26rehearsal?ssl_ca=/etc/ssl/rds-global-bundle.pem` |
-   | `/mlflow-p26-rehearsal/auth-database-uri` | Same URI with `mlflowp26rehearsalauth` as the database |
-   | `/mlflow-p26-rehearsal/auth-admin-password` | A fresh admin password of at least 12 characters |
-   | `/mlflow-p26-rehearsal/flask-secret-key` | A fresh long random Flask secret |
+```bash
+cd mlflow-server
+set +x
+umask 077
+export AWS_DEFAULT_REGION=us-east-1 AWS_REGION=us-east-1 AWS_PAGER=
+if [[ ${OSTYPE:-} == msys* ]]; then export MSYS2_ARG_CONV_EXCL='*'; fi
+lab_region=$AWS_DEFAULT_REGION
+rds_instance_id=fraud-db
+operator=dev
+suffix=$(python3 -c 'import secrets; print(secrets.token_hex(4))')
+ENV_NAME="p26-${operator}-${suffix}"
+CNAME_PREFIX="${ENV_NAME}-${lab_account_id}"
+ARTIFACT_BUCKET="mlflow-${CNAME_PREFIX}"
+SSM_PREFIX="/mlflow-${ENV_NAME}/"
+DB_NAME="m${ENV_NAME//-/}"
+AUTH_DB="${DB_NAME}auth"
+DB_USER="$DB_NAME"
+export EB_ENV_NAME="$ENV_NAME" SSM_PREFIX
+unset MLFLOW_TEAM_REDEPLOY
+parameter_names=()
 
-   Enter the values through the approved secret-entry route. For CLI entry,
-   set `AWS_DEFAULT_REGION` as in step 4, then run this from an interactive
-   Bash shell with tracing off. Paste each value at its hidden prompt.
-   [AWS CLI parameter files](https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-parameters-file.html)
+check_target() {
+  local account team_uri team_bucket existing cname_free image registry tag
+  [[ $operator =~ ^[a-z0-9]{1,7}$ && $suffix =~ ^[a-f0-9]{8}$ &&
+     $lab_account_id =~ ^[0-9]{12}$ && $DB_NAME =~ ^[a-z0-9]+$ &&
+     $AUTH_DB =~ ^[a-z0-9]+$ && $DB_USER == "$DB_NAME" ]] || return 1
+  [[ ${EB_ENV_NAME,,} != mlflow && ${CNAME_PREFIX,,} != sp-buy-mlflow &&
+     ${SSM_PREFIX,,} != /mlflow/ && ${DB_NAME,,} != mlflow && ${DB_NAME,,} != mlflow_auth &&
+     ${AUTH_DB,,} != mlflow && ${AUTH_DB,,} != mlflow_auth ]] || return 1
+  account=$(aws sts get-caller-identity --query Account --output text) || return
+  [[ $account == "$lab_account_id" && $rds_sg_id =~ ^sg-[0-9a-f]+$ ]] || return 1
+  team_uri=$(aws elasticbeanstalk describe-configuration-settings \
+    --application-name mlflow-server --environment-name mlflow \
+    --query "ConfigurationSettings[?DeploymentStatus=='deployed'].OptionSettings[] | [?Namespace=='aws:elasticbeanstalk:application:environment' && OptionName=='MLFLOW_ARTIFACTS_DESTINATION'].Value | [0]" \
+    --output text) || return
+  [[ $team_uri == s3://*/* ]] || return 1
+  team_bucket=${team_uri#s3://}
+  [[ $ARTIFACT_BUCKET != "${team_bucket%%/*}" ]] || return 1
+  existing=$(aws elasticbeanstalk describe-environments --application-name mlflow-server \
+    --environment-names "$ENV_NAME" --query 'length(Environments)' --output text) || return
+  cname_free=$(aws elasticbeanstalk check-dns-availability --cname-prefix "$CNAME_PREFIX" \
+    --query Available --output json) || return
+  [[ $existing == 0 && $cname_free == true ]] || return 1
+  image=$(python3 -c 'import json; print(json.load(open("Dockerrun.aws.json"))["Image"]["Name"])') || return
+  registry="$lab_account_id.dkr.ecr.$lab_region.amazonaws.com/mlflow-server:"
+  [[ $image == "$registry"* ]] || return 1
+  tag=${image#"$registry"}
+  aws ecr describe-images --repository-name mlflow-server --image-ids "imageTag=$tag" >/dev/null
+}
+check_target && printf '%s\n' "$ENV_NAME" "$CNAME_PREFIX" "$ARTIFACT_BUCKET" "$SSM_PREFIX" "$DB_NAME" "$AUTH_DB" "$DB_USER"
+```
+
+**1. Open temporary /32 access and create the SQL objects.** Follow
+[Scoped lab database access](#scoped-lab-database-access) through creation of
+`operator_rule_id`. Set `rds_admin_user` from `DB_USER` in the custodian's file
+and enter its `DB_PASSWORD` at the MySQL prompt. Both queries must return zero
+rows before setup.
+
+```bash
+(cd .. && curl -fsSLo global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem)
+rds_ca_bundle=../global-bundle.pem
+mysql_admin() {
+  mysql --host="$rds_endpoint" --port=3306 --user="$rds_admin_user" \
+    --ssl-ca="$rds_ca_bundle" --ssl-mode=VERIFY_IDENTITY --password "$@"
+}
+mysql_admin -e "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA
+  WHERE SCHEMA_NAME IN ('$DB_NAME', '$AUTH_DB');
+  SELECT User, Host FROM mysql.user WHERE User = '$DB_USER';"
+```
+
+MySQL returns `generated password` once. This block copies it to
+`db_password` for step 3 without printing it. Keep tracing and terminal
+recording off.
+
+```bash
+create_trial_db() {
+  local generated
+  generated=$(mysql_admin --batch --raw --skip-column-names -e "
+    CREATE DATABASE $DB_NAME;
+    CREATE DATABASE $AUTH_DB;
+    CREATE USER '$DB_USER'@'%' IDENTIFIED BY RANDOM PASSWORD REQUIRE SSL;
+    GRANT ALL ON $DB_NAME.* TO '$DB_USER'@'%';
+    GRANT ALL ON $AUTH_DB.* TO '$DB_USER'@'%';
+  ") || return
+  IFS=$'\t' read -r _ _ db_password _ <<< "$generated"
+  [[ -n $db_password ]]
+}
+create_trial_db
+```
+
+If SQL stopped partway, repeat the two read-only queries and record the new
+objects before cleanup. After SQL setup, [remove and verify your /32 rule](#remove-the-temporary-operator-rule).
+You will open a fresh exact /32 for final SQL cleanup if needed.
+
+**2. Give Beanstalk DB access before first boot.** In the default VPC,
+create a dedicated group with no inbound rules and allow it into RDS on TCP
+3306. Record both IDs as they print.
+
+```bash
+create_db_client_group() {
+  local default_vpc rds_vpc
+  default_vpc=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true \
+    --query 'Vpcs[0].VpcId' --output text) || return
+  rds_vpc=$(aws rds describe-db-instances --db-instance-identifier "$rds_instance_id" \
+    --query 'DBInstances[0].DBSubnetGroup.VpcId' --output text) || return
+  [[ $default_vpc == vpc-* && $default_vpc == "$rds_vpc" ]] || return 1
+  DB_CLIENT_SG=$(aws ec2 create-security-group --vpc-id "$default_vpc" \
+    --group-name "mlflow-${ENV_NAME}-db-client" --description "MLflow ${ENV_NAME} database client" \
+    --query GroupId --output text) || return
+  [[ $DB_CLIENT_SG =~ ^sg-[0-9a-f]+$ ]] || return 1
+  export DB_CLIENT_SG
+  printf 'DB client group: %s\n' "$DB_CLIENT_SG"
+  eb_rule_id=$(aws ec2 authorize-security-group-ingress --group-id "$rds_sg_id" \
+    --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,UserIdGroupPairs=[{GroupId=$DB_CLIENT_SG,Description=$ENV_NAME}]" \
+    --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text) || return
+  [[ $eb_rule_id =~ ^sgr-[0-9a-f]+$ ]] && printf 'RDS rule: %s\n' "$eb_rule_id"
+}
+create_db_client_group
+```
+
+**3. Write four SecureStrings.** Choose a fresh disposable tracking admin
+password of at least 12 characters and save it in your password manager.
+The block percent-encodes the generated DB password over stdin. If entering it
+manually, use `python3 -c 'from getpass import getpass; from urllib.parse import quote; print(quote(getpass(), safe=""))'`
+inside a shell assignment so the encoded password does not appear on screen.
+
+```bash
+put_secret() {
+  local name="$SSM_PREFIX$1" secret_file cli_file
+  secret_file=$(mktemp) || return
+  cli_file=$secret_file
+  if [[ ${OSTYPE:-} == msys* ]]; then
+    cli_file=$(cygpath -m "$secret_file") || { rm -f -- "$secret_file"; return 1; }
+  fi
+  (trap 'rm -f -- "$secret_file"' EXIT
+   cat > "$secret_file" && [[ -s $secret_file ]] &&
+     aws ssm put-parameter --name "$name" --type SecureString \
+       --value "file://$cli_file" --no-overwrite) || return
+  parameter_names+=("$name")
+}
+set_trial_secrets() {
+  local encoded base tracking_password
+  encoded=$(printf '%s' "$db_password" | python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.stdin.read(), safe=""))') || return
+  [[ -n $encoded ]] || return 1
+  base="mysql+pymysql://${DB_USER}:${encoded}@${rds_endpoint}:3306"
+  put_secret backend-store-uri < <(printf '%s' "$base/$DB_NAME?ssl_ca=/etc/ssl/rds-global-bundle.pem") &&
+  put_secret auth-database-uri < <(printf '%s' "$base/$AUTH_DB?ssl_ca=/etc/ssl/rds-global-bundle.pem") || return
+  IFS= read -r -s -p 'Disposable tracking admin password: ' tracking_password
+  printf '\n'
+  [[ ${#tracking_password} -ge 12 ]] || return 1
+  put_secret auth-admin-password < <(printf '%s' "$tracking_password") || return
+  put_secret flask-secret-key < <(python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(32))')
+}
+set_trial_secrets && unset db_password
+```
+
+For scripts, use `put_secret auth-admin-password < "$secret_file"` for each
+suffix with its own `0600` file outside Git, with no trailing newline. Delete
+the input files after use. Record each successful parameter name. A duplicate
+requires a fresh attempt after cleaning up the confirmed writes.
+
+**4. Create your unversioned bucket.** In `us-east-1` the create command omits
+`LocationConstraint`. A successful HEAD or any error other than 404 means
+choose a different name or resolve the error before creating anything.
+
+```bash
+create_trial_bucket() {
+  local result
+  if result=$(aws s3api head-bucket --bucket "$ARTIFACT_BUCKET" 2>&1); then
+    printf 'Bucket already exists.\n' >&2
+    return 1
+  fi
+  if [[ $result != *'(404)'* ]]; then printf '%s\n' "$result" >&2; return 1; fi
+  aws s3api create-bucket --bucket "$ARTIFACT_BUCKET" || return
+  bucket_created=$ARTIFACT_BUCKET
+  aws s3api put-public-access-block --bucket "$bucket_created" \
+    --expected-bucket-owner "$lab_account_id" \
+    --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+}
+create_trial_bucket
+```
+
+**5. Deploy.** Confirm `LabInstanceProfile` can read the ECR image and
+SecureStrings and write to the new bucket. The script runs
+`eb init mlflow-server --platform docker --region us-east-1` when needed.
+The platform skips SSH and CodeCommit prompts. The script attaches the DB
+group at creation and waits up to 18 minutes. `--create-only` refuses reuse.
+
+```bash
+MLFLOW_ARTIFACTS_DESTINATION="s3://$ARTIFACT_BUCKET/artifacts" \
+  ./deploy.sh "$CNAME_PREFIX" --create-only
+```
+
+Record the saved config name and the `Environment ID` printed before the
+wait, even on timeout. Enter the printed ID after the command returns.
+
+```bash
+read -r -p 'Environment ID from eb create: ' environment_id
+environment_arn="arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME"
+```
+
+If no ID printed, reconcile creation with the lab owner using the attempt
+tag and provider events before removing its dependencies.
+
+**6. Check health.** Look for `Health: Green` in the deployment output and
+confirm that the saved setting contains your group and the URL returns OK.
+
+```bash
+aws elasticbeanstalk describe-configuration-settings --application-name mlflow-server \
+  --environment-name "$ENV_NAME" \
+  --query "ConfigurationSettings[?DeploymentStatus=='deployed'].OptionSettings[] | [?Namespace=='aws:autoscaling:launchconfiguration' && OptionName=='SecurityGroups'].Value" \
+  --output text
+export MLFLOW_TRACKING_URI="http://$CNAME_PREFIX.$lab_region.elasticbeanstalk.com"
+curl -fsS "$MLFLOW_TRACKING_URI/health"
+```
+
+For an authenticated check per the team's HTTP access rules, use the
+step 3 tracking admin password. Record the synthetic test run ID and time.
+
+```bash
+export MLFLOW_EXPERIMENT_NAME="$ENV_NAME" MLFLOW_TRACKING_USERNAME=admin
+IFS= read -r -s -p 'Disposable tracking admin password: ' MLFLOW_TRACKING_PASSWORD
+printf '\n'
+export MLFLOW_TRACKING_PASSWORD
+(cd .. && uv run log-test-run)
+unset MLFLOW_TRACKING_PASSWORD MLFLOW_TRACKING_URI MLFLOW_TRACKING_USERNAME MLFLOW_EXPERIMENT_NAME
+```
+
+Proceed to [Disposable cleanup](#disposable-cleanup) on success or failure.
+
+#### Disposable cleanup
+
+Use the same lab credentials and the exact names and IDs in your private
+inventory. Reconcile any creation with a missing response with the lab owner
+before deleting that resource. For cleanup, verify
+that `aws sts get-caller-identity --query Account --output text` still prints
+`lab_account_id` and that both region variables are still `us-east-1`.
+
+1. If creation was attempted, use the ID and ARN recorded in step 5. The
+   following command verifies that the ID still resolves to the same ARN and
+   carries the attempt tag. It then terminates by ID and waits. If it fails,
+   leave the app's dependencies intact while you reconcile the environment.
+   Remove any open operator /32 even if this check fails. If the lab owner
+   confirms the create never reached AWS, skip the termination.
 
    ```bash
-   (
-     set -eu
-     umask 077
-     secret_file=$(mktemp)
-     trap 'rm -f -- "$secret_file"' EXIT
-     for suffix in backend-store-uri auth-database-uri auth-admin-password flask-secret-key; do
-       IFS= read -r -s -p "Value for $suffix: " secret
-       printf '\n'
-       test -n "$secret"
-       printf '%s' "$secret" > "$secret_file"
-       unset secret
-       aws ssm put-parameter --name "/mlflow-p26-rehearsal/$suffix" \
-         --type SecureString --value "file://$secret_file" --no-overwrite
-     done
-   )
+   terminate_trial() {
+     local details arn status tag
+     [[ ${environment_id:-} =~ ^e-[a-z0-9]+$ && $ENV_NAME =~ ^p26-[a-z0-9]{1,7}-[a-f0-9]{8}$ ]] || return 1
+     details=$(aws elasticbeanstalk describe-environments --application-name mlflow-server \
+       --environment-ids "$environment_id" --include-deleted \
+       --query 'Environments[0].[EnvironmentArn,Status]' --output text) || return
+     IFS=$'\t' read -r arn status <<< "$details"
+     [[ $arn == "$environment_arn" &&
+        $arn == "arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME" ]] || return 1
+     if [[ $status == Terminated ]]; then return 0; fi
+     tag=$(aws elasticbeanstalk list-tags-for-resource --resource-arn "$arn" \
+       --query "ResourceTags[?Key=='P26Attempt'].Value | [0]" --output text) || return
+     [[ $tag == "$ENV_NAME" ]] || return 1
+     if [[ $status != Terminating ]]; then
+       aws elasticbeanstalk terminate-environment --environment-id "$environment_id" || return
+     fi
+     aws elasticbeanstalk wait environment-terminated --environment-ids "$environment_id" --include-deleted
+   }
+   terminate_trial
    ```
 
-   If a name already exists, choose a new namespace and leave the existing
-   parameter intact. Record which writes succeeded if the command stops early.
-4. From `mlflow-server/`, deploy using the names you recorded. Replace the
-   example bucket and CNAME below. Record the generated EB saved configuration
-   name, environment ID and any new application version labels for this
-   attempt. Keep the same environment name, CNAME and `SSM_PREFIX` for a
-   redeploy.
+   Remove the recorded per-attempt saved config with
+   `eb config delete "$template_name" --region "$lab_region"` after setting
+   `template_name` to the name printed by the script. If you recorded an
+   application version created by this attempt, and confirmed no other
+   environment uses it, delete that version with
+   `aws elasticbeanstalk delete-application-version --application-name mlflow-server --version-label "$version_label"`.
+   Add `--delete-source-bundle` only if you verified the bundle belongs
+   exclusively to that version.
+2. If you recorded SQL objects, reopen and record an exact /32 using
+   [Scoped lab database access](#scoped-lab-database-access), or reuse this
+   attempt's /32 if it is still present. Run only the statements for objects
+   confirmed to belong to this attempt. Repeat the step 1 SQL queries to verify
+   removal. Always [revoke and verify the operator rule](#remove-the-temporary-operator-rule)
+   after SQL, including on error.
 
    ```bash
-   export AWS_DEFAULT_REGION=us-east-1
-   export EB_ENV_NAME=p26-rehearsal
-   export SSM_PREFIX=/mlflow-p26-rehearsal/
-   MLFLOW_ARTIFACTS_DESTINATION=s3://example-p26-rehearsal-bucket/artifacts \
-     ./deploy.sh example-p26-rehearsal
+   mysql_admin -e "DROP DATABASE IF EXISTS $DB_NAME;
+     DROP DATABASE IF EXISTS $AUTH_DB;
+     DROP USER IF EXISTS '$DB_USER'@'%';"
    ```
 
-5. Check for `Health: Green` and a successful `/health` response. Confirm the
-   environment's deployed settings show the four isolated parameter ARNs and
-   dedicated artifact URI. From the repository root, set `MLFLOW_TRACKING_URI`
-   to the disposable tracking URL (for example
-   `http://example-p26-rehearsal.us-east-1.elasticbeanstalk.com`) and
-   `MLFLOW_EXPERIMENT_NAME` to `p26-rehearsal`. Set
-   `MLFLOW_TRACKING_USERNAME=admin` and `MLFLOW_TRACKING_PASSWORD` to the
-   disposable admin password through the approved access route.
-   Run `uv run redeploy-check record`, redeploy using step 4, then run
-   `uv run redeploy-check verify` with the same client settings. Use only the
-   synthetic test data. Record the run ID and verification outcome without
-   copying credentials. Follow the team's access rules for the HTTP endpoint.
+3. Delete only the confirmed parameter names and confirm they appear in the
+   `DeletedParameters` response. Reconcile any `InvalidParameters` against
+   the inventory. In a new shell rebuild the array from that inventory.
+
+   ```bash
+   if (( ${#parameter_names[@]} )); then
+     aws ssm delete-parameters --names "${parameter_names[@]}"
+   fi
+   ```
+
+4. Empty only the recorded bucket's `artifacts/` prefix, then remove the
+   bucket. Verify `aws s3api head-bucket --bucket "$bucket_created"` returns
+   404. A 403 or other failure requires investigation. If deletion fails, check for objects
+   outside the prefix or unexpected versioning.
+
+   ```bash
+   if [[ ${bucket_created:-} == "$ARTIFACT_BUCKET" ]]; then
+     aws s3api head-bucket --bucket "$bucket_created" --expected-bucket-owner "$lab_account_id" &&
+       aws s3 rm "s3://$bucket_created/artifacts/" --recursive &&
+       aws s3api delete-bucket --bucket "$bucket_created" --expected-bucket-owner "$lab_account_id"
+   fi
+   ```
+
+5. Revoke the EB ingress by the exact recorded rule ID. Check that the count
+   is zero before deleting the dedicated group. If a request was interrupted,
+   recover the rule only if its group, source group, protocol, port and attempt
+   description match the record. Escalate unexpected dependencies to the
+   lab owner with the outstanding IDs.
+
+   ```bash
+   if [[ ${eb_rule_id:-} =~ ^sgr-[0-9a-f]+$ ]]; then
+     aws ec2 revoke-security-group-ingress --group-id "$rds_sg_id" --security-group-rule-ids "$eb_rule_id"
+     aws ec2 describe-security-group-rules \
+       --filters "Name=group-id,Values=$rds_sg_id" "Name=security-group-rule-id,Values=$eb_rule_id" \
+       --query 'length(SecurityGroupRules)' --output json
+   fi
+   ```
+
+   ```bash
+   aws ec2 delete-security-group --group-id "$DB_CLIENT_SG"
+   aws ec2 describe-security-groups --filters "Name=group-id,Values=$DB_CLIENT_SG" \
+     --query 'length(SecurityGroups)' --output json
+   ```
+
+   Run the second block only for the dedicated group recorded in step 2, after
+   verifying there is no ingress rule from it on the RDS group.
+   Leave the shared RDS instance, Beanstalk application, ECR repository and
+   image, sandbox roles and MLflow model registry in place. Clear the
+   disposable client settings and any local temporary credential files.
 
 #### Scoped lab database access
 
-Database setup and SQL cleanup in the team lab require an approved source and
-an admin connection that verifies the RDS certificate and hostname. If the
-approved route already reaches RDS, use it as-is. If the lab owner has approved
-temporary direct access from your operator machine, use the procedure below.
-Run it in Bash on that machine with `curl`, Python 3, the lab AWS CLI session,
-a MySQL client that supports `VERIFY_IDENTITY`, and the trusted RDS CA bundle.
-
-Set `lab_account_id`, `lab_region`, `rds_instance_id`, `rds_sg_id`,
-`operator`, `rds_ca_bundle` and `rds_admin_user` locally from the approved lab
-details. Use an operator identifier with letters, digits, hyphens or underscores.
-Keep the actual IDs, addresses and credentials in the approved private workspace.
+Use these Bash commands for a temporary operator /32 to the team's RDS,
+after the lab owner has authorized direct access. Step 0 sets
+`lab_account_id`, `lab_region`, `rds_instance_id`, `rds_sg_id` and `operator`.
+Get the admin username and password from the custodian's `db.env` as described
+in step 0. Keep the IDs, addresses and credentials in the private workspace.
 
 ```bash
 aws sts get-caller-identity --region "$lab_region" --query Account --output text
@@ -226,7 +495,12 @@ aws rds describe-db-instances --region "$lab_region" \
 Confirm the caller account and RDS ARN against `lab_account_id` and the
 approved region and instance. Confirm the endpoint uses port 3306 and the
 approved `rds_sg_id` is an active security group attached to that instance.
-Set `rds_endpoint` to the returned DNS name. Stop if any target differs.
+Stop if any target differs. Set the endpoint for MySQL:
+
+```bash
+rds_endpoint=$(aws rds describe-db-instances --region "$lab_region" \
+  --db-instance-identifier "$rds_instance_id" --query 'DBInstances[0].Endpoint.Address' --output text)
+```
 
 From the same approved network that MySQL will use, get your current public
 IPv4 from `https://checkip.amazonaws.com`. Confirm it is the public egress
@@ -283,21 +557,13 @@ matches this attempt's description, inbound TCP 3306 and exact IPv4/32. If
 ownership is unclear, stop and ask the lab owner to reconcile it before any
 revoke or retry.
 
-Use the same approved route for setup and final SQL cleanup. Enter the admin
-password at the MySQL prompt.
+Enter the admin password at the MySQL prompt in step 1.
+[MySQL certificate verification](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstanceSSL.CLI.html)
 
-```bash
-mysql --host="$rds_endpoint" --port=3306 --user="$rds_admin_user" \
-  --ssl-ca="$rds_ca_bundle" --ssl-mode=VERIFY_IDENTITY --password
-```
-
-[AWS RDS MySQL TLS instructions](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstanceSSL.CLI.html)
-
-Keep the recorded rule ID available through [Disposable cleanup](#disposable-cleanup).
-Run the operator rule cleanup below even if setup, deployment or SQL cleanup
-fails or is interrupted. If SQL cleanup cannot finish during the attempt,
-record the remaining SQL objects privately, close the connection and remove
-the rule. Resume cleanup later through an approved route.
+Run the rule cleanup below after each SQL session, including on failure. If
+SQL cleanup cannot finish, record the remaining objects privately, close
+MySQL and remove the rule. Resume with a new scoped /32 when the lab owner
+confirms access.
 
 ##### Remove the temporary operator rule
 
@@ -331,70 +597,49 @@ if [[ ${operator_rule_id:-} =~ ^sgr-[0-9a-f]+$ ]]; then
 fi
 ```
 
-#### Disposable cleanup
+Once the count is zero, mark the rule removed in your inventory and run
+`unset operator_rule_id` before opening another one.
 
-Confirm the caller identity and region, then match every target below to the
-resources recorded for this attempt. Run the EB CLI commands from
-`mlflow-server/`. Substitute your exact names if you changed the examples.
-After a partial deployment, clean up only resources you confirmed this attempt
-created.
+#### Windows PowerShell equivalents
 
-1. Terminate the disposable environment with
-   `eb terminate p26-rehearsal --region "$AWS_DEFAULT_REGION"` and confirm its
-   name at the prompt. Verify it reaches `Terminated` using the recorded
-   environment ID with
-   `aws elasticbeanstalk wait environment-terminated --environment-ids "$environment_id"`.
-   Delete the recorded saved configuration with
-   `eb config delete "$template_name" --region "$AWS_DEFAULT_REGION"`.
-   [EB CLI saved configuration commands](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/eb3-config.html)
+Use Git Bash or WSL for `bash ./deploy.sh "$CNAME_PREFIX" --create-only` and
+the secret loop. In Git Bash with native Windows AWS CLI, disable argument path
+conversion as in step 0. Use these PowerShell commands for the AWS steps
+after the same account, region and target checks. Reuse your recorded values
+in the PowerShell variables. Inspect `$LASTEXITCODE` after each AWS command
+before proceeding.
 
-   For each recorded application version created by this attempt, check that
-   no other environment uses it, then delete it with
-   `aws elasticbeanstalk delete-application-version --application-name mlflow-server --version-label "$version_label" --delete-source-bundle`.
-   Verify the source bundle is dedicated to that version before using
-   `--delete-source-bundle`.
-2. Delete the four SecureStrings by exact name and confirm the returned
-   `DeletedParameters` list. Check any `InvalidParameters` against the
-   creation record before proceeding.
+```powershell
+$env:AWS_DEFAULT_REGION = 'us-east-1'
+$env:AWS_REGION = 'us-east-1'
+$env:AWS_PAGER = ''
+$operatorRuleId = aws ec2 authorize-security-group-ingress --group-id $rdsSgId --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,IpRanges=[{CidrIp=$operatorCidr,Description=$ruleDescription}]" --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text
+$dbClientSg = aws ec2 create-security-group --vpc-id $defaultVpc --group-name "mlflow-${envName}-db-client" --description "MLflow ${envName} database client" --query GroupId --output text
+$ebRuleId = aws ec2 authorize-security-group-ingress --group-id $rdsSgId --ip-permissions "IpProtocol=tcp,FromPort=3306,ToPort=3306,UserIdGroupPairs=[{GroupId=$dbClientSg,Description=$envName}]" --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text
 
-   ```bash
-   aws ssm delete-parameters --names \
-     /mlflow-p26-rehearsal/backend-store-uri \
-     /mlflow-p26-rehearsal/auth-database-uri \
-     /mlflow-p26-rehearsal/auth-admin-password \
-     /mlflow-p26-rehearsal/flask-secret-key
-   ```
+aws ssm put-parameter --name "${ssmPrefix}${suffix}" --type SecureString --value "file://$secretFile" --no-overwrite
 
-3. Empty the disposable artifact prefix, then remove its dedicated bucket.
-   The bucket removal will fail if objects remain outside that prefix or if
-   the bucket contains object versions. Investigate before deleting anything
-   else.
+aws s3api head-bucket --bucket $artifactBucket
+aws s3api create-bucket --bucket $artifactBucket
+aws s3api put-public-access-block --bucket $artifactBucket --expected-bucket-owner $labAccountId --public-access-block-configuration 'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true'
 
-   ```bash
-   aws s3 rm s3://example-p26-rehearsal-bucket/artifacts/ --recursive
-   aws s3 rb s3://example-p26-rehearsal-bucket
-   ```
+aws ec2 revoke-security-group-ingress --group-id $rdsSgId --security-group-rule-ids $operatorRuleId
+aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$rdsSgId" "Name=security-group-rule-id,Values=$operatorRuleId" --query 'length(SecurityGroupRules)' --output json
+aws ec2 revoke-security-group-ingress --group-id $rdsSgId --security-group-rule-ids $ebRuleId
+aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$rdsSgId" "Name=security-group-rule-id,Values=$ebRuleId" --query 'length(SecurityGroupRules)' --output json
+aws ec2 delete-security-group --group-id $dbClientSg
+aws ssm delete-parameters --names @parameterNames
+aws s3api head-bucket --bucket $artifactBucket --expected-bucket-owner $labAccountId
+aws s3 rm "s3://$artifactBucket/artifacts/" --recursive
+aws s3api delete-bucket --bucket $artifactBucket --expected-bucket-owner $labAccountId
+```
 
-4. Connect over the same RDS admin route and remove the two dedicated
-   databases and the dedicated user. Then
-   [remove and verify the temporary operator rule](#remove-the-temporary-operator-rule)
-   if you created one. The separate EB instance ingress rule from step 2
-   uses its own recorded ID. Revoke it if this attempt created it.
-
-   ```sql
-   DROP DATABASE mlflowp26rehearsal;
-   DROP DATABASE mlflowp26rehearsalauth;
-   DROP USER 'mlflowp26rehearsal'@'%';
-   ```
-
-   ```bash
-   aws ec2 revoke-security-group-ingress --region "$AWS_DEFAULT_REGION" \
-     --group-id "$rds_sg_id" --security-group-rule-ids "$eb_rule_id"
-   ```
-
-5. Clear the disposable client settings and credentials and remove the
-   disposable checkout's `output/redeploy_check.json`. Keep the shared
-   Beanstalk application, ECR image, RDS instance and sandbox roles in place.
+Create the bucket only after HEAD returned 404. For native PowerShell secret
+entry, `$secretFile` must be an absolute path to an exact-value, no-newline
+file outside Git in a private folder whose ACL restricts access to your
+account. Delete it after the put. Use the Bash loop if you need to enter
+the secrets interactively. Run teardown commands individually after matching
+each resource against the same inventory and waiting for termination.
 
 ### Troubleshooting
 
