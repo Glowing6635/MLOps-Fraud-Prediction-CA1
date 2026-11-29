@@ -1,5 +1,9 @@
 # Reproduce the SGD impact report (PBI #34)
 
+The [final-run aggregate report](evidence/34-final-impact-aggregates.md) gives
+the verified count comparison, the effects of doubling capacity and the
+remaining evidence needed for the SGD and customer measures.
+
 ## Synthetic run (no data files)
 
 From the project root, with the repository's locked development environment:
@@ -136,8 +140,7 @@ record, including seed 34 and the commit that produced the report. The
 command does not upload anything to MLflow. Verify artifact identity, freeze
 and comparison history before running. Match the receipt's input SHA-256
 against the recorded export digest. The receipt records supplied provenance
-without independently authenticating it. The final run and its evidence
-remain pending.
+without independently authenticating it.
 
 See [D34-01](decision-log.md#d34-01--criterion-for-reading-the-model-versus-rule-result)
 for the paired bootstrap and limits. Unlinked fraud is counted in exposure
