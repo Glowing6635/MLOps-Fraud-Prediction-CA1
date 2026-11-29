@@ -5,6 +5,7 @@ import hashlib
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from importlib import import_module
 
@@ -164,7 +165,7 @@ def retrain(
             "beats_champion": int((caught, ap) > (champion_caught, champion_ap)),
         }
 
-    for spec in inputs.models:
+    def run_candidate(spec: ModelSpec) -> tuple[dict | None, str | None]:
         name = f"{spec.name}-{batch_id}-{etl_run_id}"
         try:
             estimator = spec.build().set_params(**spec.params)
@@ -196,16 +197,32 @@ def retrain(
                 },
                 **extra_train_kwargs,
             )
-            report.results[spec.name] = {
+            return {
                 **comparison(result),
                 "fraud_caught_at_k": result.report.at_k.fraud_caught,
                 "average_precision": result.report.average_precision,
                 "fit_seconds": result.fit_seconds,
                 "mlflow_run_id": run_id,
-            }
+            }, None
         except Exception as error:  # noqa: BLE001 - isolate each candidate failure
-            report.failures[spec.name] = f"{type(error).__name__}: {error}"
-            log(f"FAILED {name}: {report.failures[spec.name]}")
+            return None, f"{type(error).__name__}: {error}"
+
+    # Each candidate mostly waits on MLflow, so they run at the same time. MLflow keeps
+    # the active run per thread, and the results are collected in manifest order.
+    with ThreadPoolExecutor(len(inputs.models)) as pool:
+        outcomes = list(pool.map(run_candidate, inputs.models))
+    # A candidate that failed while the others ran gets one more try on its own, since
+    # a clash over a shared resource looks like a failure but is not one.
+    outcomes = [
+        (result, error) if error is None else run_candidate(spec)
+        for spec, (result, error) in zip(inputs.models, outcomes, strict=True)
+    ]
+    for spec, (result, error) in zip(inputs.models, outcomes, strict=True):
+        if error is None:
+            report.results[spec.name] = result
+        else:
+            report.failures[spec.name] = error
+            log(f"FAILED {spec.name}-{batch_id}-{etl_run_id}: {error}")
     log(
         f"Train and log: {time.perf_counter() - started:.2f}s / {TRAIN_AND_LOG_SECONDS}s"
     )

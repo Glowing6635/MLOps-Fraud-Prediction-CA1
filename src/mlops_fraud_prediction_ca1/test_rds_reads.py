@@ -223,3 +223,45 @@ def test_the_row_checksum_covers_every_column_the_training_reads():
     for column in rds_reads._TRAINING_COLUMNS:
         assert f".{column}, '~'" in rds_reads._ROW_CHECKSUM
         assert column in rds_reads._CHECKED_QUERY
+
+
+def test_the_validation_window_is_saved_and_follows_database_changes(
+    database, write_batch, tmp_path
+):
+    import pandas as pd
+
+    _load_two_orders(database, write_batch)
+    load_files(
+        database,
+        *write_batch(
+            "2",
+            [customer(2)],
+            [order("val", "2023-04-01")],
+            ["MY,val,c1,0"],
+        ),
+    )
+
+    def read():
+        return read_labelled_orders(
+            database,
+            purpose="validation",
+            include_customers=False,
+            cache_dir=tmp_path,
+        )
+
+    fresh = read_labelled_orders(
+        database, purpose="validation", include_customers=False
+    )
+    first = read()
+    assert first.attrs["source"] == "database"
+    saved = read()
+    assert saved.attrs["source"] == "local copy"
+    pd.testing.assert_frame_equal(saved, fresh)
+
+    with database.begin() as writer:
+        writer.exec_driver_sql(
+            "UPDATE orders SET order_value = 77 WHERE order_id = 'val'"
+        )
+    changed = read()
+    assert changed.attrs["source"] == "database"
+    assert changed["order_value"].astype(float).tolist() == [77.0]

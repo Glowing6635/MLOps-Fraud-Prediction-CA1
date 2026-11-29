@@ -35,7 +35,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03, D22-04 |
-| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02, D27-03 |
+| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02, D27-03, D27-04 |
 | Final test-window evaluation | D23-01 |
 
 ## Handover check
@@ -486,7 +486,15 @@ not met.
 - Recorded: 2026-11-29. Owner: Glowing6635. Requirements from SpiralSky. Affected PBIs: #27. Status: on its own branch, adopted only if a cold and a warm timed run on the same machine and network show it helps.
 - Decision: `run-batch` keeps the rows of its last full training read in `output/training-cache/`, which git ignores, each row with the checksum the database computed for it (D27-02). On the next run, the snapshot summary is taken first. The copy is used only if it was saved for the same training window, the same columns and the same summary, its file matches the digest saved with it, and its own rows still add up to the summary's row count, fraud count and checksum. Then no training row is downloaded. A missing, stale, unreadable or damaged copy means a normal read, which saves a new copy. `TRAINING_CACHE_DIR` names another folder, or `off` to read every row each time. The tests always run with it off.
 - Reason: the training window is frozen (D6-01), so almost every run reads the same 721,353 rows, and on a slow route to us-east-1 that read took 35.6 to 208.6 s against a 15 s budget (D27-01, failure log). The summary is one aggregate query.
+- The same check and copy cover the validation window, which is frozen too (D6-01), in a second file beside the training copy. A new batch whose rows fall in that window changes its summary, so the copy is read again.
 - Limit: the copy is checked against the database, not against tampering. Anyone who can write to the folder could change a value and its saved checksum, and the file is a pickle, which runs code when it loads, so the folder must stay local and private. The check also cannot help the train and log stage, which took up to 176.5 s on the slow route.
+
+## D27-04: The candidates are trained and logged at the same time
+
+- Recorded: 2026-11-29. Owner: Glowing6635. Affected PBIs: #27. Status: on the training cache branch with D27-03.
+- Decision: `retrain` trains and logs the manifest's candidates in parallel threads, one per candidate, and collects their results in manifest order. MLflow keeps the active run for each thread. A candidate that fails while the others run gets one more try on its own, and only a second failure is reported, so a clash over a shared resource does not fail the batch. A failure still does not stop the other candidates.
+- Reason: in the cold and warm timed runs on 29 Nov each candidate took 27 to 35 s from start to end, of which fitting took 3.5 to 8.0 s, and the rest was MLflow calls over a slow route. The two candidates ran one after the other, so the stage took 124 to 132 s against its 85 s budget.
+- Limit: a failed first try can leave a failed run under the same `etl_run_id`, so the count of runs for that batch is then higher than the number of candidates.
 
 ## D26-01 — Apply and verify the deployment settings before rollout
 

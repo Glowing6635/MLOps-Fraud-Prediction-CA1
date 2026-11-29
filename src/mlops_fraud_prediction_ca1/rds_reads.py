@@ -102,6 +102,7 @@ def read_labelled_orders(
     purpose: str = "analysis",
     config_path: str | Path | None = None,
     include_customers: bool = True,
+    cache_dir: Path | None = None,
 ) -> pd.DataFrame:
     """Labelled orders allowed for `purpose`, with the customer values known at their batch.
 
@@ -110,9 +111,19 @@ def read_labelled_orders(
     configuration enables it. Set `include_customers=False` for non-exploratory
     training/retraining to skip the per-row customer snapshot subquery. A "train" or
     "validation" read without customers is fetched over several connections at once
-    (`read_in_parallel`), with the same rows in the same order.
+    (`read_in_parallel`), with the same rows in the same order. With `cache_dir`, such
+    a read is checked against a snapshot of the database and kept there as a copy, as
+    `read_training_snapshot` does for the training window, and only for the default
+    configuration.
     """
     predicate, parameters = sql_date_predicate(purpose=purpose, config_path=config_path)
+    if (
+        cache_dir is not None
+        and config_path is None
+        and not include_customers
+        and purpose in _WINDOW_PURPOSES
+    ):
+        return _read_checked_window(engine, purpose, cache_dir)[0]
     if not include_customers and purpose in _WINDOW_PURPOSES:
         start, end = _window(load_policy(config_path), purpose)
         return read_in_parallel(
@@ -223,8 +234,11 @@ _TRAINING_COLUMNS = [
     "customer_id",
     "is_fraud",
 ]
-_CACHE_ROWS = "training_rows.pkl"
-_CACHE_META = "training_rows.json"
+_CACHE_NAMES = {"train": "training", "validation": "validation"}
+
+
+def _cache_files(name: str) -> tuple[str, str]:
+    return f"{name}_rows.pkl", f"{name}_rows.json"
 
 
 def _cache_key(summary: tuple, start: date, end: date) -> dict:
@@ -238,13 +252,16 @@ def _cache_key(summary: tuple, start: date, end: date) -> dict:
     }
 
 
-def _read_cache(directory: Path, key: dict) -> pd.DataFrame | None:
+def _read_cache(
+    directory: Path, key: dict, name: str = "training"
+) -> pd.DataFrame | None:
     """The saved rows, with their `row_checksum` column, only when they were saved for
     exactly this `key` and the file is the one that was written. Any problem reading
     the copy means there is no copy."""
+    rows_file, meta_file = _cache_files(name)
     try:
-        meta = json.loads((directory / _CACHE_META).read_text(encoding="utf-8"))
-        data = (directory / _CACHE_ROWS).read_bytes()
+        meta = json.loads((directory / meta_file).read_text(encoding="utf-8"))
+        data = (directory / rows_file).read_bytes()
         if (
             meta.get("key") != key
             or meta.get("sha256") != hashlib.sha256(data).hexdigest()
@@ -262,22 +279,86 @@ def _read_cache(directory: Path, key: dict) -> pd.DataFrame | None:
     return rows
 
 
-def _write_cache(directory: Path, key: dict, rows: pd.DataFrame) -> None:
+def _write_cache(
+    directory: Path, key: dict, rows: pd.DataFrame, name: str = "training"
+) -> None:
     """Save the rows, with their `row_checksum` column, and their key. A failure to
     save never fails the batch."""
     try:
         directory.mkdir(parents=True, exist_ok=True)
         data = pickle.dumps(rows, protocol=pickle.HIGHEST_PROTOCOL)
         meta = {"key": key, "sha256": hashlib.sha256(data).hexdigest()}
-        for name, content in (
-            (_CACHE_ROWS, data),
-            (_CACHE_META, json.dumps(meta).encode("utf-8")),
+        rows_file, meta_file = _cache_files(name)
+        for file_name, content in (
+            (rows_file, data),
+            (meta_file, json.dumps(meta).encode("utf-8")),
         ):
-            temporary = directory / f"{name}.tmp"
+            temporary = directory / f"{file_name}.tmp"
             temporary.write_bytes(content)
-            os.replace(temporary, directory / name)
+            os.replace(temporary, directory / file_name)
     except Exception:  # noqa: BLE001 - the batch goes on without a saved copy
         return
+
+
+def _read_checked_window(
+    engine: Engine, purpose: str, cache_dir: Path | None
+) -> tuple[pd.DataFrame, tuple]:
+    """The rows of the training or validation window read over parallel connections and
+    checked against a snapshot summary, or taken from a saved copy that matches it.
+
+    The snapshot starts first, before any reader, and summarises the window's rows.
+    Each reader returns the checksum of every row it read, and their sum must equal
+    the snapshot's (D27-02). With `cache_dir`, a copy saved for this window, these
+    columns and this summary is used instead of reading, if its own rows add up to the
+    summary (D27-03). Returns the rows without the checksum column, and the summary.
+    """
+    predicate, parameters = sql_date_predicate(purpose=purpose)
+    policy = load_policy()
+    window = _window(policy, purpose)
+    summary_start = policy.validation_start.isoformat()
+    name = _CACHE_NAMES[purpose]
+    read_all = partial(
+        read_in_parallel,
+        engine,
+        predicate,
+        parameters,
+        *window,
+        chunks=_READ_CONNECTIONS[purpose],
+        checksum=True,
+    )
+    rows = None
+    source = "database"
+    seconds = None
+    with engine.connect() as conn:
+        conn.execution_options(isolation_level="REPEATABLE READ")
+        with conn.begin():
+            conn.exec_driver_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT")
+            if cache_dir is not None and (cache_dir / _cache_files(name)[1]).exists():
+                started = time.perf_counter()
+                before = _summary(conn, predicate, parameters, summary_start)
+                seconds = time.perf_counter() - started
+                saved = _read_cache(cache_dir, _cache_key(before, *window), name)
+                if saved is not None and _adds_up(saved, before):
+                    rows, source = saved, "local copy"
+            if rows is None:
+                with ThreadPoolExecutor(1) as pool:
+                    pending = pool.submit(read_all)
+                    if seconds is None:
+                        started = time.perf_counter()
+                        before = _summary(conn, predicate, parameters, summary_start)
+                        seconds = time.perf_counter() - started
+                    rows = pending.result()
+    if source == "database":
+        if not _adds_up(rows, before):
+            raise ValueError(
+                f"The {purpose} rows changed while they were read. Run the batch again."
+            )
+        if cache_dir is not None:
+            _write_cache(cache_dir, _cache_key(before, *window), rows, name)
+    rows = rows.drop(columns="row_checksum")
+    rows.attrs["source"] = source
+    rows.attrs["fingerprint_seconds"] = seconds
+    return rows, before
 
 
 def read_training_snapshot(
@@ -290,77 +371,35 @@ def read_training_snapshot(
 
     With customers, the rows and the counts come from one REPEATABLE READ snapshot.
     Without them, the rows come over parallel connections, and InnoDB cannot share
-    one read view between connections. So the snapshot is taken first, before any
-    reader starts, and it summarises the rows: their count, fraud count and a
-    checksum over every column the training reads. Each reader returns the same
-    checksum for each row it read, and the sum of those must equal the snapshot's.
-    If the count, the fraud count or the checksum differs, a load or an edit changed
-    the rows while they were read, and the read stops. A checksum is a 32-bit hash
-    per row, so a change that leaves it equal would not show, which is very unlikely.
+    one read view between connections. So `_read_checked_window` takes the snapshot
+    first, before any reader starts, and summarises the rows: their count, fraud
+    count and a checksum over every column the training reads. Each reader returns
+    the same checksum for each row it read, and the sum of those must equal the
+    snapshot's. If the count, the fraud count or the checksum differs, a load or an
+    edit changed the rows while they were read, and the read stops. A checksum is a
+    32-bit hash per row, so a change that leaves it equal would not show, which is
+    very unlikely.
 
     With `cache_dir`, the rows of the last full read are kept there, each with the
-    checksum the database computed for it. When a copy exists, the snapshot summary is
-    taken first, and the copy is used only if it was saved for this training window,
-    these columns and this summary, and its own rows still add up to the summary's
-    count, fraud count and checksum. Then no row is downloaded. A missing, stale or
-    unreadable copy means a normal read, which saves a new copy.
-    `rows.attrs["source"]` says which happened, and `rows.attrs["fingerprint_seconds"]`
-    how long the summary took.
+    checksum the database computed for it, and used when they still match the
+    snapshot (see `_read_checked_window`). A missing, stale or unreadable copy means
+    a normal read, which saves a new copy. `rows.attrs["source"]` says which
+    happened, and `rows.attrs["fingerprint_seconds"]` how long the summary took.
     """
+    if not include_customers:
+        rows, before = _read_checked_window(engine, "train", cache_dir)
+        _, excluded, _, _, late = before
+        return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}
     predicate, parameters = sql_date_predicate(purpose="train")
-    policy = load_policy()
-    window = (policy.train_start, policy.validation_start)
-    validation_start = policy.validation_start.isoformat()
-    use_cache = cache_dir is not None and not include_customers
-    source = "database"
-    summary_seconds = None
+    validation_start = load_policy().validation_start.isoformat()
     with engine.connect() as conn:
         conn.execution_options(isolation_level="REPEATABLE READ")
         with conn.begin():
             conn.exec_driver_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT")
-            if include_customers:
-                rows = _read(conn, predicate, parameters, include_customers=True)
-                before = _summary(conn, predicate, parameters, validation_start)
-            else:
-                read_all = partial(
-                    read_in_parallel,
-                    engine,
-                    predicate,
-                    parameters,
-                    *window,
-                    checksum=True,
-                )
-                rows = None
-                if use_cache and (cache_dir / _CACHE_META).exists():
-                    started = time.perf_counter()
-                    before = _summary(conn, predicate, parameters, validation_start)
-                    summary_seconds = time.perf_counter() - started
-                    saved = _read_cache(cache_dir, _cache_key(before, *window))
-                    if saved is not None and _adds_up(saved, before):
-                        rows, source = saved, "local copy"
-                if rows is None:
-                    with ThreadPoolExecutor(1) as pool:
-                        pending = pool.submit(read_all)
-                        if summary_seconds is None:
-                            started = time.perf_counter()
-                            before = _summary(
-                                conn, predicate, parameters, validation_start
-                            )
-                            summary_seconds = time.perf_counter() - started
-                        rows = pending.result()
+            rows = _read(conn, predicate, parameters, include_customers=True)
+            before = _summary(conn, predicate, parameters, validation_start)
     _, excluded, _, _, late = before
-    if not include_customers:
-        if source == "database":
-            if not _adds_up(rows, before):
-                raise ValueError(
-                    "The training rows changed while they were read."
-                    " Run the batch again."
-                )
-            if use_cache:
-                _write_cache(cache_dir, _cache_key(before, *window), rows)
-        rows = rows.drop(columns="row_checksum")
-    rows.attrs["source"] = source
-    rows.attrs["fingerprint_seconds"] = summary_seconds
+    rows.attrs["source"] = "database"
     return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}
 
 

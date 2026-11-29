@@ -315,3 +315,45 @@ def test_a_copy_that_cannot_be_unpickled_is_ignored(tmp_path):
     engine = SnapshotEngine(SUMMARY)
     rows, _ = rds_reads.read_training_snapshot(engine, cache_dir=tmp_path)
     assert rows.attrs["source"] == "database" and _reads(engine) > 0
+
+
+VALIDATION_ROWS = [
+    ("PK", "v1", date(2023, 4, 1), 0, 100),
+    ("MY", "v2", date(2023, 4, 5), 1, 200),
+]
+
+
+def test_the_validation_window_is_checked_and_saved_beside_the_training_window(
+    tmp_path,
+):
+    summary = (2, 5, 1, 300, 0)
+
+    def read(engine):
+        return rds_reads.read_labelled_orders(
+            engine, purpose="validation", include_customers=False, cache_dir=tmp_path
+        )
+
+    first = SnapshotEngine(summary, VALIDATION_ROWS)
+    rows = read(first)
+    assert rows.attrs["source"] == "database" and _reads(first) > 0
+    assert "row_checksum" not in rows.columns
+    assert (tmp_path / "validation_rows.pkl").exists()
+
+    # The training copy lives beside it and does not clash.
+    rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY), cache_dir=tmp_path)
+    assert (tmp_path / "training_rows.pkl").exists()
+
+    again = SnapshotEngine(summary, VALIDATION_ROWS)
+    cached = read(again)
+    assert cached.attrs["source"] == "local copy" and _reads(again) == 0
+    pd.testing.assert_frame_equal(cached, rows)
+
+    changed = [r[:4] + (r[4] + (5 if r[1] == "v1" else 0),) for r in VALIDATION_ROWS]
+    # With no saved copy to use, rows whose checksums differ from the summary are refused.
+    with pytest.raises(ValueError, match="validation rows changed"):
+        rds_reads.read_labelled_orders(
+            SnapshotEngine(summary, changed),
+            purpose="validation",
+            include_customers=False,
+            cache_dir=tmp_path / "empty",
+        )

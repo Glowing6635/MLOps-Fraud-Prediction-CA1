@@ -238,6 +238,64 @@ def test_candidate_size_failures_and_unique_ids(inputs, monkeypatch):
     assert all("size limit" in failure for failure in first.failures.values())
 
 
+def _fake_result():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        report=SimpleNamespace(
+            at_k=SimpleNamespace(fraud_caught=1), average_precision=0.5
+        ),
+        fit_seconds=0.1,
+    )
+
+
+def test_candidates_are_trained_at_the_same_time(inputs, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    both_started = threading.Barrier(len(inputs.models), timeout=10)
+
+    def train_together(estimator, **kwargs):
+        # Passes only when every candidate is inside this call at once.
+        both_started.wait()
+        return "run", _fake_result()
+
+    report = retrain.run_evaluation_mode(
+        None,
+        inputs,
+        batch_id="new",
+        train_candidate=train_together,
+        score_rows=_score_champion,
+    )
+    assert report.exit_code == 0
+    assert list(report.results) == [model.name for model in inputs.models]
+
+
+def test_a_candidate_that_failed_beside_the_others_gets_one_more_try(
+    inputs, monkeypatch
+):
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    calls = {}
+
+    def fail_once(estimator, *, tags, **kwargs):
+        name = tags["model"]
+        calls[name] = calls.get(name, 0) + 1
+        if name == inputs.models[0].name and calls[name] == 1:
+            raise RuntimeError("database is locked")
+        return "run", _fake_result()
+
+    report = retrain.run_evaluation_mode(
+        None,
+        inputs,
+        batch_id="new",
+        train_candidate=fail_once,
+        score_rows=_score_champion,
+    )
+    assert report.exit_code == 0 and not report.failures
+    assert calls[inputs.models[0].name] == 2
+    assert calls[inputs.models[1].name] == 1
+
+
 def test_manifest_requires_every_expected_engineer(inputs):
     with pytest.raises(ValueError, match="engineer-c"):
         validate_manifest(inputs.models, [*inputs.engineers, "engineer-c"])
