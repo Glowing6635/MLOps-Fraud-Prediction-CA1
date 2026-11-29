@@ -199,6 +199,8 @@ def _stub_path(tmp_path, bucket_exists, tagged):
         tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
     return {
         "PATH": f"{bin_dir}:{os.defpath}",
+        "SG_ID": "sg-0123456789abcdef0",
+        "BUCKET": "rehearsal-test",
         "CALLS": str(calls),
     }, calls
 

@@ -3,7 +3,8 @@
 #   DB_HOST DB_PORT DB_USER DB_PASSWORD   (admin login valid on the rehearsal schema)
 #   MLFLOW_TRACKING_URI MLFLOW_TRACKING_USERNAME MLFLOW_TRACKING_PASSWORD
 #   AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE AWS_DEFAULT_REGION=us-east-1
-# Optional: SG_ID (default sg-075357648cbf564b9), BUCKET, READERS="name1 name2" (each must
+#   SG_ID (RDS security group) and BUCKET (rehearsal-* name), for run and cleanup
+# Optional: READERS="name1 name2" (each must
 # already have <name>_reader from `rds-schema reader`; the script only GRANTs SELECT on rehearsal), PRESIGN_EXPIRES seconds (default 3600).
 # Usage: scripts/rehearsal-live.sh run | cleanup
 #
@@ -14,9 +15,9 @@
 # (created-by=rehearsal-live). Only objects under rehearsal/ are removed.
 # Set KEEP_BUCKET=1 with KEEP_SCHEMA=0 to drop only the rehearsal schema.
 set -euo pipefail
-SG_ID=${SG_ID:-sg-075357648cbf564b9}
-BUCKET=${BUCKET:-rehearsal-516375498949}
 case "${1:-}" in run|cleanup) ;; *) echo "Usage: $0 run | cleanup" >&2; exit 2;; esac
+: "${SG_ID:?Set SG_ID to the rehearsal RDS security group ID}"
+: "${BUCKET:?Set BUCKET to the rehearsal bucket name}"
 if [[ ! "$BUCKET" =~ ^rehearsal-[a-z0-9][a-z0-9-]{0,52}$ ]]; then
   echo "BUCKET must start with rehearsal- and contain only lowercase letters, digits and hyphens" >&2
   exit 1
@@ -155,4 +156,5 @@ aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-confi
 uv run rehearsal-reset --presign "$BUCKET" --expires "$EXP"
 OK=1
 echo "Requested link TTL: ${EXP}s from signing, bounded by credential expiry and bucket cleanup."
-echo "After use, run BUCKET=$BUCKET scripts/rehearsal-live.sh cleanup"
+printf 'After use, run SG_ID=%q BUCKET=%q scripts/rehearsal-live.sh cleanup\n' \
+  "$SG_ID" "$BUCKET"

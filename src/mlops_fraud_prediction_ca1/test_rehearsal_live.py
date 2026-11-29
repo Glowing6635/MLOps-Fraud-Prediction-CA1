@@ -28,16 +28,19 @@ case "$1 $2" in
     printf '%s\n' "$OWNER_TAG"
     ;;
   's3api head-bucket')
+    [ "$3" = --bucket ] && [ "$4" = "$BUCKET" ] || exit 98
     printf '\nAn error occurred (%s) when calling the HeadBucket operation: stub diagnostic\n' "${HEAD_ERROR:-404}" >&2
     exit 254
     ;;
   'ec2 authorize-security-group-ingress')
+    [ "$3" = --group-id ] && [ "$4" = "$SG_ID" ] || exit 98
     if [ -n "$INGRESS_ERROR" ]; then echo "$INGRESS_ERROR" >&2; exit 254; fi
     [ ! -f "$STATE/sgr-a123" ] || exit 98
     touch "$STATE/sgr-a123"
     echo sgr-a123
     ;;
   'ec2 revoke-security-group-ingress')
+    [ "$3" = --group-id ] && [ "$4" = "$SG_ID" ] || exit 98
     [ "$5" = --security-group-rule-ids ] && [ "$6" = sgr-a123 ] || exit 98
     if [ -n "$REVOKE_ERROR" ]; then echo "$REVOKE_ERROR" >&2; exit 254; fi
     rm "$STATE/$6" && echo True
@@ -86,19 +89,21 @@ esac
     def run(command, *, owner="rehearsal-live", error="", **settings):
         log = tmp_path / "calls"
         log.write_text("")
+        env = {
+            "PATH": f"{tmp_path}:{os.defpath}",
+            "SG_ID": "sg-0123456789abcdef0",
+            "BUCKET": "rehearsal-test",
+            "CALLS": str(log),
+            "STATE": str(tmp_path),
+            "OWNER_TAG": owner,
+            "TAG_ERROR": error,
+            "TEAM_DB_NAME": "",
+            "TEAM_MLFLOW_EXPERIMENT_NAME": "",
+            **settings,
+        }
         result = subprocess.run(
             ["bash", str(SCRIPT), command],
-            env={
-                "PATH": f"{tmp_path}:{os.defpath}",
-                "BUCKET": "rehearsal-test",
-                "CALLS": str(log),
-                "STATE": str(tmp_path),
-                "OWNER_TAG": owner,
-                "TAG_ERROR": error,
-                "TEAM_DB_NAME": "",
-                "TEAM_MLFLOW_EXPERIMENT_NAME": "",
-                **settings,
-            },
+            env={name: value for name, value in env.items() if value is not None},
             capture_output=True,
             check=False,
             text=True,
@@ -111,6 +116,18 @@ esac
     bucket.touch()
     (tmp_path / "schema").touch()
     return run
+
+
+@pytest.mark.parametrize("command", ["run", "cleanup"])
+@pytest.mark.parametrize("binding", ["SG_ID", "BUCKET"])
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_rejects_missing_resource_bindings_before_any_calls(
+    rehearsal, command, binding, value
+):
+    result, calls = rehearsal(command, **{binding: value})
+    assert result.returncode == 1
+    assert f"Set {binding} to " in result.stderr
+    assert calls == []
 
 
 @pytest.mark.parametrize(("command", "status"), [("cleanup", 1), ("run", 42)])
@@ -247,7 +264,10 @@ def test_run_keeps_resources_for_link_use_until_explicit_cleanup(rehearsal, tmp_
     assert "uv 300" in calls
     assert calls[-1] == "ec2 revoke-security-group-ingress"
     assert "Requested link TTL: 300s" in result.stdout
-    assert "BUCKET=rehearsal-test scripts/rehearsal-live.sh cleanup" in result.stdout
+    assert (
+        "SG_ID=sg-0123456789abcdef0 BUCKET=rehearsal-test scripts/rehearsal-live.sh cleanup"
+        in result.stdout
+    )
     assert (tmp_path / "bucket").exists()
     assert (tmp_path / "schema").exists()
     assert not (tmp_path / "sgr-a123").exists()
