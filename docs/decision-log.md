@@ -515,10 +515,14 @@ not met.
   environment untouched. The URI check verifies the name and path syntax.
   Bucket existence and instance-role access still require the live persistence
   check.
-- Open: SpiralSky owns the clean sandbox deployment and stopped-session billing
-  evidence and will arrange the unaided teammate deployment and quickstart.
-  These live checks are outstanding for [#26](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/26)
-  criteria 1–4.
+- Evidence: the deploy guide records the [single-instance choice and calculated
+  stopped-session costs](../mlflow-server/DEPLOY.md#environment-type-and-cost)
+  for criterion 2. Ending the lab session and stopping RDS have different
+  billing effects.
+- Open: for [#26](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/26),
+  a clean-checkout first boot in the sandbox (criterion 1) and an unaided
+  teammate deployment following the quickstart (criteria 3 and 4) still need
+  live verification.
 
 ## D16-01 — Skew and outlier handling for scoring inputs
 

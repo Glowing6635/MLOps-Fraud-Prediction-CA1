@@ -159,7 +159,20 @@ Before each deadline, back up the `fraud`, `mlflow` and `mlflow_auth` databases 
 
 Each machine that will run the drill, which is each engineer's laptop and the demo machine, runs `uv run redeploy-check record` once, because the drill reads the `output/redeploy_check.json` it saves there. Each time, it logs a run and registers a new version of the `redeploy-check` model, so a second engineer's run changes nothing the first relies on. Reset deletes the recorded run and model, so after a Reset, run it again before the next drill.
 
-To check that the MLflow server can be rebuilt from the repository alone (#26), run `uv run redeploy-check record`, then `./deploy.sh <bucket>` from `mlflow-server/` in Git Bash, then `uv run redeploy-check verify` and `uv run log-test-run`. On 29 Nov 2026 this deployed a new bundle with health Green, `verify` found the recorded run and model version unchanged with matching predictions, and `log-test-run` logged a run. Never terminate or recreate the environment for this check.
+For the #26 team rebuild check, run `uv run redeploy-check record` from the
+repository root. In Bash (Git Bash or WSL on Windows), run from `mlflow-server/`.
+
+```bash
+MLFLOW_TEAM_REDEPLOY=1 EB_ENV_NAME=mlflow SSM_PREFIX=/mlflow/ ./deploy.sh sp-buy-mlflow
+```
+
+The positional argument is the CNAME prefix. The script checks and retains
+the deployed artifact setting during a redeploy. Back at the repository root,
+run `uv run redeploy-check verify` and `uv run log-test-run`. In the earlier
+team redeploy on 29 Nov 2026, a new bundle reached health Green, `verify`
+found the recorded run and model version unchanged with matching predictions,
+and `log-test-run` logged a run. For a first-boot test on a separate target, use the
+[disposable Quickstart](../mlflow-server/DEPLOY.md#quickstart-disposable-environment).
 
 ## Restart drill
 
