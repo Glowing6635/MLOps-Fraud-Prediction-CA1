@@ -487,6 +487,7 @@ not met.
 - Decision: `run-batch` keeps the rows of its last full training read in `output/training-cache/`, which git ignores, each row with the checksum the database computed for it (D27-02). On the next run, the snapshot summary is taken first. The copy is used only if it was saved for the same training window, the same columns and the same summary, its file matches the digest saved with it, and its own rows still add up to the summary's row count, fraud count and checksum. Then no training row is downloaded. A missing, stale, unreadable or damaged copy means a normal read, which saves a new copy. `TRAINING_CACHE_DIR` names another folder, or `off` to read every row each time. The tests always run with it off.
 - Reason: the training window is frozen (D6-01), so almost every run reads the same 721,353 rows, and on a slow route to us-east-1 that read took 35.6 to 208.6 s against a 15 s budget (D27-01, failure log). The summary is one aggregate query.
 - Limit: the copy is checked against the database, not against tampering. Anyone who can write to the folder could change a value and its saved checksum, and the file is a pickle, which runs code when it loads, so the folder must stay local and private. The check also cannot help the train and log stage, which took up to 176.5 s on the slow route.
+
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.
