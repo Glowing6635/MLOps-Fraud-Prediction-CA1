@@ -1,9 +1,9 @@
-# Fixed temporal reads (PBI #6)
+# Fixed time windows for reading data (issue #6)
 
-`config/time_split.toml` is the versioned date and access configuration.
-Default resolution uses the source checkout, independent of the working directory.
-Installed consumers outside this checkout must provide `config_path` explicitly;
-no missing/malformed configuration falls back to an unlocked read.
+`config/time_split.toml` holds the window dates and the access settings, under version
+control. By default the code finds this file relative to the source checkout, whatever
+the working directory. Code installed outside this checkout must pass `config_path`.
+A missing or malformed file raises an error and never falls back to an unlocked read.
 
 ```python
 from mlops_fraud_prediction_ca1.data import load_base_data, load_category_data
@@ -16,49 +16,71 @@ categories = load_category_data("data")
 print(training_orders.attrs["split_audit"])
 ```
 
-| Purpose | Calendar eligibility |
+Each `purpose` can read these order dates:
+
+| Purpose | Dates it can read |
 | --- | --- |
-| `train` | `[2022-11-12, 2023-03-27)` regardless of unlock |
-| `validation` | `[2023-03-27, 2023-04-17)` regardless of unlock |
-| `analysis`, locked | On/after 12 Nov, outside `[2023-04-17, 2023-05-11)` |
-| `final_evaluation` | Only `[2023-04-17, 2023-05-11)`; requires `final_evaluation_enabled=true` |
-| `analysis`, unlocked | All valid dates on/after 12 Nov |
+| `train` | `[2022-11-12, 2023-03-27)`, whether or not the test window is unlocked |
+| `validation` | `[2023-03-27, 2023-04-17)`, whether or not the test window is unlocked |
+| `analysis`, locked | From 12 Nov onwards, except `[2023-04-17, 2023-05-11)` |
+| `final_evaluation` | Only `[2023-04-17, 2023-05-11)`. Needs `final_evaluation_enabled=true`. |
+| `analysis`, unlocked | Every valid date from 12 Nov onwards |
 
-The 2,341 orders on 11 May are excluded from frozen evaluation and reported
-separately. Generic analysis includes that day and later batches. It must never
-be substituted for `train`. After final evaluation is logged, an explicit
-`test_locked=false` change can widen analysis. Train and validation remain fixed.
-Release training is outside this API's current scope.
+The 2,341 orders on 11 May are left out of the frozen evaluation and reported
+separately. General analysis includes that day and later batches, but must never be
+used in place of `train`. Once the final evaluation is logged, setting
+`test_locked=false` widens analysis. Train and validation stay fixed.
 
-`split_orders(frame, purpose=..., config_path=...)` in `splitting.py` is the
-single in-memory split entry point. It returns only allowed rows plus aggregate
-membership/exclusion counts. It preserves order/index/values and never silently
-deduplicates source keys. Supported date strings are those in `temporal.parse_dates`;
-SQL calendar dates and naive Python/pandas datetimes are also supported by day.
-Timezone-aware values and missing/unrecognized/invalid dates are withheld.
-Rows before the fixed start are always withheld.
+Training on released batches doesn't use these windows. It reads from the team
+database, and refuses to start unless `test_locked = false` and
+`final_evaluation_enabled = false`. See [retraining.md](retraining.md).
 
-CSV parsing is private ingestion; only scoped payloads reach consumers. Customer
-and order identifiers are read as strings before scoping, preserving distinct
-opaque keys such as `001` and `1` in both ordinary and literal reads. Labels
-have no date: they are selected by normalized `(country_code, order_id)` from
-allowed orders, customers by `(country_code, customer_id)` referenced in those
-labels. Blank/missing keys cannot link. If the same order key appears on both
-sides of a boundary, its related payload is withheld rather than guessed.
-Other key conflicts remain a downstream cleaning obligation. Customers shared
-across windows can remain visible. Customer features still require #4's policy.
-All returned frames carry `attrs["split_audit"]`. This contains `purpose`,
-`test_locked`, `final_evaluation_enabled`, the four resolved ISO date strings in `cutoffs` (`train_start`,
-`validation_start`, `test_start`, `test_end_exclusive`), and aggregate row and
-membership counts. The cutoffs come from the same loaded policy that selected
-orders, including an explicitly supplied custom configuration. Audits contain
-no order IDs, related payloads or withheld rows.
+## Splitting rows in memory
 
-Consumers should record this complete metadata with the consumer's code revision
-and the revision of the supplied configuration in their existing run log. Equal
-row counts do not establish equal membership; use the resolved cutoffs and lock
-state to identify the policy actually applied. Code/configuration revisions are
-caller-supplied provenance, not inferred by the loader. For example:
+`split_orders(frame, purpose=..., config_path=...)` in `splitting.py` is the one
+function that splits rows in memory. It returns only the allowed rows, plus counts of
+how many rows fell in each window or were withheld. It keeps the rows' order, index and
+values, and never removes duplicate keys on its own.
+
+It accepts the date strings that `temporal.parse_dates` reads, SQL calendar dates, and
+Python or pandas datetimes without a time zone, which it reduces to the day. It
+withholds dates with a time zone, missing dates, and dates it can't read. It always
+withholds rows dated before the first training day.
+
+## Reading the CSV files
+
+The CSV files are read by private code, and callers only get the rows in their scope.
+Customer and order IDs are read as text before any scoping, so `001` and `1` stay
+different keys in both ordinary and literal reads.
+
+Labels have no date, so they follow their orders:
+
+- A label is kept when its `(country_code, order_id)`, after normalising, matches an
+  allowed order.
+- A customer is kept when its `(country_code, customer_id)` appears in a kept label.
+- A blank or missing key can't link to anything.
+- If the same order key appears on both sides of a window boundary, its labels and
+  customers are withheld instead of guessed.
+
+Other key conflicts are left to cleaning. A customer can appear in more than one
+window. Customer features still need the policy from #4.
+
+## The audit record
+
+Every returned frame carries `attrs["split_audit"]`. It holds:
+
+- `purpose`, `test_locked` and `final_evaluation_enabled`.
+- `cutoffs`: the four dates as ISO strings (`train_start`, `validation_start`,
+  `test_start`, `test_end_exclusive`).
+- Counts of rows in total and in each window.
+
+The cut-offs come from the same loaded settings that chose the orders, including a
+custom file passed in. The audit never holds order IDs, linked rows or withheld rows.
+
+Record the whole audit in your run log, with your code's revision and the revision of
+the settings file you used. Equal row counts don't prove the same rows were used. The
+cut-offs and lock state show which settings were applied. The loader doesn't work out
+code or settings revisions, so the caller supplies them. For example:
 
 ```python
 run_metadata = {
@@ -68,25 +90,35 @@ run_metadata = {
 }
 ```
 
-The SQL predicate return signature remains `(predicate, parameters)`; it does
-not return a loader audit or establish adapter enforcement.
+## What the caller still has to do
 
-These reads establish calendar exposure only. Training consumers must validate
-labels (zero means not fraud; unmatched stays unknown), exclude conflicting
-keys, and enforce feature availability and train-only preprocessing. The retrospective
-evaluation does not certify labels existed at historical fit time. D4-04's
-assumed 30 days applies to label-history eligibility, not an automatic target
-maturity certificate or required gap between these evaluation windows.
+These reads only control which dates a caller sees. Training code must still:
 
-Final evaluation requires both `purpose="final_evaluation"` and a versioned
-configuration with `final_evaluation_enabled=true`. The setting defaults to
-false and is independent of `test_locked`; unlocking analysis does not enable
-final evaluation. Enable it only after model, threshold and preprocessing freeze.
-Both in-memory selection and SQL-predicate access log the resolved test interval
-and ordinary lock state at WARNING level. Loader audits also include the setting.
-The caller must retain logs and satisfy the freeze prerequisites. No scoring is
-performed by this module. This is a workflow guard, not filesystem access control.
-Private ingestion helpers are not consumer APIs.
+- Check labels. Zero means not fraud, and an order with no matching label stays
+  unknown.
+- Leave out conflicting keys.
+- Use only features that were known at order time, and fit preprocessing on training
+  rows only.
+
+The evaluation looks back at past data. It doesn't prove the labels existed when a
+model would have been fitted at the time. The assumed 30-day label delay applies to
+which labels a customer's history may use. It isn't a guarantee that target labels are
+final, and it doesn't require a gap between these windows.
+
+## Final evaluation
+
+Final evaluation needs both `purpose="final_evaluation"` and a settings file with
+`final_evaluation_enabled=true`. The setting defaults to false and is separate from
+`test_locked`, so unlocking analysis doesn't enable final evaluation. Enable it only
+after the model, threshold and preprocessing are frozen.
+
+Every final-evaluation read, in memory or through SQL, logs the test window and the
+lock state at WARNING level. Loader audits also include the setting. The caller must
+keep the logs and make sure everything is frozen first.
+
+This module scores nothing. [The final test-window scoring](final-test.md) is its only
+caller. The settings guard the workflow but don't control file access, and the private
+reading helpers aren't for callers to use.
 
 ## SQL integration contract
 
@@ -100,37 +132,44 @@ predicate, params = sql_date_predicate(
 cursor.execute("SELECT * FROM orders WHERE " + predicate, params)
 ```
 
-The adapter must expose `order_date` as a validated nullable SQL `DATE`, not raw
-text. Parse the three known string formats explicitly during ingestion and map
-bad dates to NULL; verify #10's actual schema before integration. No identifier
-or date is interpolated from caller input. `%s` is the default DB-API placeholder;
-SQLite tests translate these placeholders locally and execute the predicates
-against independent expected IDs. They do not establish live RDS integration.
-Undated labels/customers require the same normalized composite-key scoping as
-CSV; downstream/private consumers must adopt and verify that contract themselves.
+`sql_date_predicate` returns `(predicate, parameters)`. It doesn't return an audit
+record, and it doesn't make the database code enforce anything.
+
+The database code must provide `order_date` as a checked SQL `DATE` that can be NULL,
+not as raw text. Read the three known string formats explicitly while loading, and
+store bad dates as NULL. Check the actual schema from #10 before relying on this. No ID
+or date from a caller is pasted into the SQL. `%s` is the default placeholder for
+Python database drivers.
+
+The SQLite tests translate these placeholders and run the predicates against
+separately listed expected IDs. They don't test the live RDS database. Undated labels
+and customers need the same normalised composite-key scoping as the CSV reads. Any
+other code that reads them must adopt and check that rule itself.
 
 ## Evidence and notebook provenance
 
-The notebook's earlier full-extract EDA is historical and predates the test lock.
-It does not establish an untouched holdout. Ordinary notebook reads use the
-protected loader. The tables below retain the recorded base-extract evidence;
-they do not enable ordinary access to test rows. [D6-01](decision-log.md#d6-01--frozen-retrospective-windows-and-protected-exposure)
-records the policy and its limitations.
+The notebook's earlier analysis of the full extract came before the test window was
+locked, so the holdout isn't untouched. Ordinary notebook reads now use the protected
+loader. The tables below keep the recorded figures for the base extract. They don't
+give ordinary reads access to test rows.
+[The decision on frozen windows](decision-log.md#d6-01--frozen-retrospective-windows-and-protected-exposure)
+records the policy and its limits.
 
 ## Frozen windows and country mix
 
-Intervals are half-open. Fraud rates exclude missing labels; country counts
-include every safe order. These counts describe the recorded base extract.
+Each window includes its first day and excludes its last. Fraud rates leave out
+missing labels. Country counts include every safe order. These counts describe the
+recorded base extract.
 
 | Window | Dates | Orders | Valid labels | Fraud | Missing labels | Fraud rate |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Train | 12 Nov–before 27 Mar | 721,364 | 721,354 | 75,449 | 10 | 10.4594% |
-| Validation | 27 Mar–before 17 Apr | 101,193 | 101,190 | 13,066 | 3 | 12.9123% |
-| Test | 17 Apr–before 11 May | 124,991 | 124,989 | 15,584 | 2 | 12.4683% |
+| Train | 12 Nov to 26 Mar | 721,364 | 721,354 | 75,449 | 10 | 10.4594% |
+| Validation | 27 Mar to 16 Apr | 101,193 | 101,190 | 13,066 | 3 | 12.9123% |
+| Test | 17 Apr to 10 May | 124,991 | 124,989 | 15,584 | 2 | 12.4683% |
 | Excluded final day | 11 May | 2,341 | 2,341 | 323 | 0 | 13.7975% |
 
-Country mix as counts (denominator is each row's order total; retain these
-counts when producing percentages so the mix is reproducible):
+The country mix, as counts. Each row's total is that window's orders. Keep these counts
+when you work out percentages, so the mix can be reproduced.
 
 | Window | BD | MY | PH | PK | TH |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -139,23 +178,25 @@ counts when producing percentages so the mix is reproducible):
 | Test | 7,598 | 38,378 | 39,592 | 30,096 | 9,327 |
 | Excluded final day | 179 | 1,089 | 777 | 137 | 159 |
 
+## Reasons and limits
 
-## Rationale and limits
-
-- Counts reconcile to 949,889 orders and 949,874 valid matched labels.
-  Fifteen unmatched targets remain unknown; The supplied field definitions define zero as not fraud.
-- Before 13 March, training contains 650,711 orders, 650,702 valid labels and
-  65,650 fraud (10.0891%). On/after that date it contains 70,653 orders,
-  70,652 valid labels and 9,799 fraud (13.8694%). The March movement is
-  descriptive; no model metric selected the windows.
-- The extract covers 181 observed dates, 12 November–11 May. The final day's
-  2,341 orders are excluded conservatively. Date-only data cannot prove the
-  day is incomplete. Ordinary analysis can include it outside the test window.
-- Prior full-extract EDA was disclosed. The evaluation is retrospective;
-  historical label availability and external training chronology are unknown.
-  The 30-day assumption governs label history, not historical target maturity.
-- Dates were committed on 16 November; the 12 November deadline was missed.
-  Local CSV/SQL-contract tests do not establish live RDS or downstream adoption.
-- `test_locked=true` and `final_evaluation_enabled=false` are the defaults.
-  Explicit final-evaluation access is logged and leaves ordinary reads locked.
-  No model or final scoring was run to produce this evidence.
+- The counts add up to 949,889 orders and 949,874 valid matched labels. Fifteen
+  orders have no matching label and stay unknown. The supplied field definitions say
+  zero means not fraud.
+- Before 13 March, training has 650,711 orders, 650,702 valid labels and 65,650 fraud
+  (10.0891%). From 13 March it has 70,653 orders, 70,652 valid labels and 9,799 fraud
+  (13.8694%). This rise in March is only described. No model metric was used to choose
+  the windows.
+- The extract covers 181 dates, 12 November to 11 May. The final day's 2,341 orders are
+  left out to be safe, though data with only dates can't prove the day is incomplete.
+  Ordinary analysis can include that day, since it is outside the test window.
+- The earlier analysis of the full extract was disclosed. The evaluation looks back at
+  past data, and nobody knows when the labels became available or how models were
+  trained at the time. The 30-day assumption applies to label history, not to when
+  target labels became final.
+- The dates were committed on 16 November, so the 12 November deadline was missed.
+  Local CSV and SQL tests don't prove the live RDS database or other code follow this
+  contract.
+- `test_locked=true` and `final_evaluation_enabled=false` are the defaults. Final
+  evaluation access is logged, and ordinary reads stay locked. No model was trained
+  and no final scoring was run to produce this evidence.
