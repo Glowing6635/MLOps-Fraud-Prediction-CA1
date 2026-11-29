@@ -102,6 +102,18 @@ class CustomerHistoryTests(unittest.TestCase):
         empty = customer_history_features(orders, history.iloc[0:0])
         self.assertTrue((empty == 0).all().all())
 
+    def test_duplicate_index_labels_preserve_order_identity(self):
+        orders = _rows(
+            ("2023-02-16", "MY", "b", 0),
+            ("2023-02-15", "MY", "a", 0),
+            ("2023-02-17", "MY", None, 0),
+        )
+        orders.index = pd.Index([7, 7, 7], name="source_row")
+        history = _rows(("2023-01-01", "MY", "a", 1))
+        counts = customer_history_features(orders, history)
+        pd.testing.assert_index_equal(counts.index, orders.index)
+        self.assertEqual(counts.to_numpy().tolist(), [[0, 0, 0], [1, 1, 1], [0, 0, 0]])
+
     def test_bad_inputs_raise(self):
         good = _rows(("2023-01-01", "PK", "a", 0))
         bad_date = _rows(("not a date", "PK", "a", 0))

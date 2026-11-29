@@ -48,7 +48,7 @@ def customer_history_features(
         if missing:
             raise ValueError(f"Missing columns: {', '.join(missing)}.")
 
-    left = _dated(orders, "orders")
+    left = _dated(orders, "orders").reset_index(drop=True)
     right = _dated(history, "history")
     right["is_fraud"] = history["is_fraud"].astype(int).to_numpy()
 
@@ -62,10 +62,10 @@ def customer_history_features(
     daily["cum_n"] = by["n"].cumsum()
     daily["cum_fraud"] = by["fraud"].cumsum()
 
-    result = pd.DataFrame(0, index=orders.index, columns=HISTORY_COLUMNS)
+    result = pd.DataFrame(0, index=left.index, columns=HISTORY_COLUMNS)
     scored = left.dropna(subset=["customer_id"]).copy()
     if scored.empty or daily.empty:
-        return result
+        return result.set_axis(orders.index)
     scored["row"] = range(len(scored))
     scored["cutoff"] = scored["date"] - pd.Timedelta(days=label_delay_days)
 
@@ -86,7 +86,7 @@ def customer_history_features(
     result.loc[recent.index, "n_prior_orders"] = recent["cum_n"].astype(int)
     result.loc[matured.index, "n_prior_labelled_30d"] = matured["cum_n"].astype(int)
     result.loc[matured.index, "n_prior_fraud_30d"] = matured["cum_fraud"].astype(int)
-    return result
+    return result.set_axis(orders.index)
 
 
 def _dated(frame: pd.DataFrame, name: str) -> pd.DataFrame:
