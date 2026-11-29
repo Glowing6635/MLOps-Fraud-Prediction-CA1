@@ -351,7 +351,9 @@ def _with_new_batches(
             ordered=False,
             checksum=True,
         )
-    rows = pd.concat([basis, new], ignore_index=True).sort_values(
+    # An empty frame would turn the saved columns into plain objects.
+    frames = [basis] if new.empty else [basis, new]
+    rows = pd.concat(frames, ignore_index=True).sort_values(
         _SORT_COLUMNS, ignore_index=True
     )
     return rows if _adds_up(rows, summary) else None
