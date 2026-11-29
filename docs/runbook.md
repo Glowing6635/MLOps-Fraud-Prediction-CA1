@@ -8,19 +8,19 @@ Every service uses only the sandbox's own `LabRole` and `LabInstanceProfile`. No
 
 | Item | Record |
 | --- | --- |
-| Sandbox account hosting RDS, MLflow and S3 | Richard Go's AWS Academy sandbox, region `us-east-1` |
-| Who can start it | Richard Go only |
+| AWS Academy lab for the rehearsal | SpiralSky's AWS Academy lab. Confirm RDS, MLflow and S3 are available there before the rehearsal. |
+| Who starts the lab session | SpiralSky only |
 | Demo machine | Richard Go's second computer, which he has tested with the services |
 | Demo-site network | `SPStudent` |
 | Backup hotspot | Richard Go's phone hotspot, `Samsung Galaxy Note20 Ultra` |
 
-Only Richard can start the sandbox, so he is a single point of failure on demo day. The backup plan covers that. If Richard can't start his sandbox, because he is absent or can't sign in, AWS Academy is down, or the lab's budget or session time is used up, Tung Shi An signs in to his own AWS Academy sandbox and rebuilds the services there:
+SpiralSky starts the AWS Academy lab session and confirms readiness with the demo operator. Richard Go’s lab budget is exhausted. If services need to be rebuilt in SpiralSky’s account, use these steps.
 
 1. Create RDS by the "RDS database" steps below, which take about 10 minutes.
 2. Load the three base files with `uv run load-batch`, which takes about 11 minutes.
-3. Deploy MLflow with his deploy script from #26. That script is in his draft pull request #158, which isn't merged yet.
+3. Follow the [MLflow deployment steps](../mlflow-server/DEPLOY.md) for SpiralSky’s lab.
 
-Logged runs and registered models don't carry over to his sandbox unless they're exported from Richard's first.
+Runs and models from Richard’s lab carry over only if they were exported and imported into SpiralSky’s lab. Confirm the actual RDS, registry and S3 targets before using them.
 
 ## RDS database
 
@@ -110,7 +110,9 @@ The command first prints the target database host, database name and MLflow expe
 
 It ends with the total time against the 180-second limit. That total starts after the settings are read, so it leaves out start-up. A failed stage prints `failed after` with its time against its budget, the total follows, and the command exits with status 1. A failure before the load ends leaves the database as it was. Running the command again for a loaded batch adds no rows and logs new runs.
 
-To time a run as the three-minute check (#27) asks, rebuild the rehearsal database with #24's reset command (pull request #160 until it merges), point `.env` at it, and time the whole command in PowerShell. The exit status it prints last must be 0:
+For the #27 rehearsal, ask SpiralSky to confirm the lab session is ready, the intended rehearsal RDS database is reachable, the MLflow registry can load `fraud-candidate@champion`, and all three authorized S3 practice CSV URLs are available and unexpired.
+
+Once these checks pass, hand off to the demo laptop operator. On the demo-site network, the operator points `.env` at the confirmed rehearsal targets, follows the [#24 reset procedure](#rehearsal-reset-and-practice-batches), and times the whole command in PowerShell. A qualifying run takes at most 180 seconds and prints an exit status of 0.
 
 ```powershell
 Measure-Command { uv run run-batch $env:CUSTOMERS_URL $env:ORDERS_URL $env:LABELS_URL | Out-Default }; $LASTEXITCODE
@@ -163,7 +165,7 @@ To check that the MLflow server can be rebuilt from the repository alone (#26), 
 
 ## Restart drill
 
-1. Start the sandbox.
+1. Ask SpiralSky to start the AWS Academy lab and confirm the session is ready before continuing.
 2. Check whether RDS was stopped:
 
    ```
@@ -203,10 +205,10 @@ Demo-day start time: **at least 30 minutes before the demo** (slowest measured c
 
 ## Demo day
 
-- The day before, end and start the sandbox, run the drill, and change nothing afterwards. Note the image tag in `mlflow-server/Dockerrun.aws.json`, so the version that worked can be deployed again. Keep RDS running from then until the demo is over.
+- The day before, SpiralSky ends and restarts the lab session. Run the drill after SpiralSky confirms the session is ready, and change nothing afterwards. Note the image tag in `mlflow-server/Dockerrun.aws.json`, so the version that worked can be deployed again. Keep RDS running from then until the demo is over.
 - Before any drill or live query on the demo-site network or the backup hotspot, let that network reach port 3306. Without the rule, the drill waits 30 minutes and then fails. Find the address with `curl -s https://checkip.amazonaws.com` and add it with the `aws ec2 authorize-security-group-ingress` command from step 4 of "RDS database". The hotspot's address changes between sessions and can change during one, so add its rule each time, and if the drill hangs at the RDS step, check the address again and add its rule. Remove each rule afterwards with `aws ec2 revoke-security-group-ingress`, as "Who can reach port 3306" says.
-- Start the sandbox at least an hour early, and run `uv run restart-drill` from the demo machine and from Richard Go's laptop, the spare.
-- Just before presenting, click Start Lab again, which resets the session timer, so the session can't end during the demo.
+- Ask SpiralSky to start the lab at least an hour early. After SpiralSky confirms the session is ready, run `uv run restart-drill` from the demo machine and from Richard Go's laptop, the spare.
+- Just before presenting, SpiralSky clicks Start Lab again and checks that the renewed session has enough time for the demo.
 - Have a fallback ready: a recording of the MLflow web UI, and a copy of the champion model on the demo laptop.
 
 ## Reaching RDS from each laptop
@@ -250,7 +252,7 @@ separate packaged-pipeline reload on frozen data, use the
 
 Run this once during a rehearsal, and again 30 minutes before the stakeholder demo. Each step says what a pass looks like. Stop at the first step that fails and fix it before going on. The commands are for PowerShell, from the repository root. Record each timed rehearsal and its stage times in [the failure log](failure-log.md).
 
-1. **The sandbox is started.** Start it on the sandbox's start page, paste its fresh credentials into `~/.aws/credentials`, then run `aws sts get-caller-identity`. It passes when it prints the sandbox's account.
+1. **SpiralSky confirms the lab is ready.** SpiralSky starts the lab, loads the fresh credentials into `~/.aws/credentials` on the authorized machine, and runs `aws sts get-caller-identity`. This step passes when the command prints the expected lab account and SpiralSky confirms readiness to the demo operator.
 2. **RDS is running.** `aws rds describe-db-instances --db-instance-identifier fraud-db --region us-east-1 --query 'DBInstances[0].DBInstanceStatus' --output text` prints `available`. If it prints `stopped`, run `aws rds start-db-instance --db-instance-identifier fraud-db --region us-east-1`. If it prints `stopping`, run the start command once it prints `stopped`. After starting, or if it prints `starting`, run `aws rds wait db-instance-available --db-instance-identifier fraud-db --region us-east-1`.
 3. **Elastic Beanstalk is healthy.** `aws elasticbeanstalk describe-environments --application-name mlflow-server --environment-names mlflow --region us-east-1 --query 'Environments[0].[Status,Health]' --output text` prints `Ready` and `Green`.
 4. **Each laptop reaches RDS.** On every engineer's laptop, `uv run rds-schema check` prints `Connected to`, then the database's tables. A time-out means that laptop's address is missing from the security group. To add it, find the address with `curl.exe -s https://checkip.amazonaws.com` and the security group with `aws rds describe-db-instances --db-instance-identifier fraud-db --region us-east-1 --query 'DBInstances[0].VpcSecurityGroups[0].VpcSecurityGroupId' --output text`, then run `aws ec2 authorize-security-group-ingress --group-id <security group> --protocol tcp --port 3306 --cidr <address>/32 --region us-east-1`.
@@ -260,8 +262,8 @@ Run this once during a rehearsal, and again 30 minutes before the stakeholder de
    uv run python -c "import os, mlflow; os.environ.setdefault('MLFLOW_HTTP_REQUEST_MAX_RETRIES', '2'); os.environ.setdefault('MLFLOW_HTTP_REQUEST_TIMEOUT', '10'); from mlops_fraud_prediction_ca1.config import load_settings; s = load_settings(); print(s.db_host, s.db_name, s.db_user, s.mlflow_tracking_uri, s.mlflow_experiment_name); mlflow.set_tracking_uri(s.mlflow_tracking_uri); print(mlflow.get_experiment_by_name(s.mlflow_experiment_name).experiment_id)"
    ```
 
-   In a rehearsal, the database is `rehearsal` and the experiment's name starts with `rehearsal`, as #24's reset command requires in pull request #160. At the demo, they are `fraud` and `fraud-prediction`. The host is `fraud-db`'s endpoint on both. The laptop that runs `uv run run-batch` uses a `<name>_writer` user, since a `<name>_reader` user can't load rows. An error with `error code 401` or `You are not authenticated` means a wrong MLflow login, and `'NoneType' object has no attribute 'experiment_id'` means the experiment doesn't exist.
-6. **No secret reaches rehearsal logs or MLflow records.** During one rehearsal, tee `uv run run-batch` output into `output/rehearsal-pipeline.log` and save exported Prefect flow-run logs to `output/rehearsal-prefect.log`, then check both files and all MLflow runs in the rehearsal experiment without printing secret values:
+   In a rehearsal, the database is `rehearsal` and the experiment's name starts with `rehearsal`, as the [#24 reset procedure](#rehearsal-reset-and-practice-batches) requires. At the demo, they are `fraud` and `fraud-prediction`. The host is `fraud-db`'s endpoint on both. The laptop that runs `uv run run-batch` uses a `<name>_writer` user, since a `<name>_reader` user can't load rows. An error with `error code 401` or `You are not authenticated` means a wrong MLflow login, and `'NoneType' object has no attribute 'experiment_id'` means the experiment doesn't exist.
+6. **No secret reaches rehearsal logs or MLflow records.** During a timed rehearsal under [Running a batch](#running-a-batch), the demo laptop operator tees `uv run run-batch` output into `output/rehearsal-pipeline.log` and saves exported Prefect flow-run logs to `output/rehearsal-prefect.log`. Afterward, check both files and all MLflow runs in the rehearsal experiment without printing secret values.
 
    ```powershell
    uv run python -c "import os, pathlib, mlflow; os.environ.setdefault('MLFLOW_HTTP_REQUEST_MAX_RETRIES', '2'); os.environ.setdefault('MLFLOW_HTTP_REQUEST_TIMEOUT', '10'); from mlops_fraud_prediction_ca1.config import load_settings; s = load_settings(); secrets = [x for x in (s.db_password, s.mlflow_tracking_password) if x]; logs = [pathlib.Path(p) for p in ('output/rehearsal-pipeline.log', 'output/rehearsal-prefect.log')]; missing = [str(p) for p in logs if not p.exists()]; assert not missing, f'missing logs: {missing}'; mlflow.set_tracking_uri(s.mlflow_tracking_uri); exp = mlflow.get_experiment_by_name(s.mlflow_experiment_name); assert exp is not None; runs = mlflow.search_runs(experiment_ids=[exp.experiment_id]); log_hits = sum(sum(x in p.read_text(errors='ignore') for x in secrets) for p in logs); mlf_hits = sum(any(x in str(v) for x in secrets) for v in runs.to_numpy().ravel()); print('password_hits:', log_hits, mlf_hits)"
