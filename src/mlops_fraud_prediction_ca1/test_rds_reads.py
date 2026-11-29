@@ -1,3 +1,5 @@
+import pytest
+
 from mlops_fraud_prediction_ca1.loading import load_files
 from mlops_fraud_prediction_ca1.rds_reads import read_labelled_orders
 
@@ -60,3 +62,66 @@ def test_every_read_applies_the_holdout_setting(database, write_batch):
         "validation": ["validation"],
         "analysis": ["train", "validation"],
     }
+
+
+def _load_two_orders(database, write_batch):
+    load_files(
+        database,
+        *write_batch(
+            "base",
+            [customer(1)],
+            [order("train", "2023-01-05"), order("early", "2022-01-01")],
+            ["MY,train,c1,0", "MY,early,c1,0"],
+        ),
+    )
+
+
+def test_snapshot_counts_rows_and_exclusions_of_a_quiet_database(database, write_batch):
+    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+
+    _load_two_orders(database, write_batch)
+    for include_customers in (False, True):
+        rows, counts = read_training_snapshot(
+            database, include_customers=include_customers
+        )
+        assert rows["order_id"].tolist() == ["train"]
+        assert counts == {"excluded_date_rows": 1, "excluded_late_rows": 0}
+
+
+def test_snapshot_stops_when_a_label_and_a_date_change_but_the_counts_do_not(
+    database, write_batch
+):
+    from sqlalchemy import event
+
+    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+
+    _load_two_orders(database, write_batch)
+    changed = []
+
+    def change_after_the_snapshot_starts(
+        conn, cursor, statement, parameters, context, many
+    ):
+        if "CRC32(" not in statement or changed:
+            return
+        changed.append(True)
+        with database.begin() as writer:
+            writer.exec_driver_sql(
+                "UPDATE labels SET is_fraud = 1 WHERE order_id = 'train'"
+            )
+            writer.exec_driver_sql(
+                "UPDATE orders SET order_date = '2023-04-20' WHERE order_id = 'early'"
+            )
+
+    event.listen(database, "before_cursor_execute", change_after_the_snapshot_starts)
+    try:
+        with pytest.raises(ValueError, match="changed while they were read"):
+            read_training_snapshot(database)
+    finally:
+        event.remove(
+            database, "before_cursor_execute", change_after_the_snapshot_starts
+        )
+    assert changed == [True]
+    # Run again, the rows are stable, and the read sees both committed changes.
+    rows, counts = read_training_snapshot(database)
+    assert rows["is_fraud"].tolist() == [1]
+    assert counts == {"excluded_date_rows": 1, "excluded_late_rows": 1}

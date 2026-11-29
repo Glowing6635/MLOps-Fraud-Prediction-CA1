@@ -61,10 +61,15 @@ ORDER BY o.order_date, o.country_code, o.order_id
 
 _ORDER_BY = "ORDER BY o.order_date, o.country_code, o.order_id"
 _SORT_COLUMNS = ["order_date", "country_code", "order_id"]
-_COUNT_ALL = """
+_SNAPSHOT_SUMMARY = """
 SELECT
     COUNT(CASE WHEN {predicate} THEN 1 END),
     COUNT(CASE WHEN NOT ({predicate}) THEN 1 END),
+    COALESCE(SUM(CASE WHEN {predicate} THEN l.is_fraud END), 0),
+    COALESCE(SUM(CASE WHEN {predicate} THEN CRC32(CONCAT_WS('|',
+        o.country_code, o.order_id, o.batch_id, o.collect_type, o.payment_method,
+        o.order_value, o.num_items_ordered, o.order_date, l.customer_id, l.is_fraud
+    )) END), 0),
     COUNT(CASE WHEN NOT ({predicate}) AND o.order_date >= %s THEN 1 END)
 FROM orders o
 JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
@@ -172,14 +177,30 @@ def read_in_parallel(
     return rows.sort_values(_SORT_COLUMNS, ignore_index=True)
 
 
+def _summary(connection, predicate: str, parameters: tuple, validation_start: str):
+    """Rows in the training window, rows outside it, the window's fraud count and a
+    checksum of its rows, and the late rows outside it, as one tuple of integers."""
+    row = connection.exec_driver_sql(
+        _SNAPSHOT_SUMMARY.format(predicate=predicate),
+        (*parameters,) * 5 + (validation_start,),
+    ).one()
+    return tuple(int(value) for value in row)
+
+
 def read_training_snapshot(
     engine: Engine, *, include_customers: bool = False
 ) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Read training rows and aggregate date exclusions from one MySQL snapshot.
+    """Read training rows and aggregate date exclusions as of one database state.
 
-    Without customers, the rows come over parallel connections, so they are not one
-    snapshot. The count taken inside one snapshot while they are read must equal the
-    rows read, or the read stops, since a load changed the rows meanwhile.
+    With customers, the rows and the counts come from one REPEATABLE READ snapshot.
+    Without them, the rows come over parallel connections, and InnoDB cannot share
+    one read view between connections. So the snapshot is taken first, before any
+    reader starts, and it summarises the rows: their count, fraud count and a
+    checksum over every column the training reads. Once the rows are read, the same
+    summary is taken again on a new connection. If it differs from the snapshot's, or
+    does not match the rows read, a load or an edit changed the rows meanwhile, and
+    the read stops. It is a check and not a lock: a change made and then undone while
+    the rows were read would not show.
     """
     predicate, parameters = sql_date_predicate(purpose="train")
     policy = load_policy()
@@ -187,13 +208,11 @@ def read_training_snapshot(
     with engine.connect() as conn:
         conn.execution_options(isolation_level="REPEATABLE READ")
         with conn.begin():
+            conn.exec_driver_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT")
             if include_customers:
-                rows = _read(
-                    conn, predicate, parameters, include_customers=include_customers
-                )
-                expected = None
+                rows = _read(conn, predicate, parameters, include_customers=True)
+                before = _summary(conn, predicate, parameters, validation_start)
             else:
-                # The count and the exclusion counts below share this snapshot.
                 with ThreadPoolExecutor(1) as pool:
                     pending = pool.submit(
                         read_in_parallel,
@@ -203,24 +222,18 @@ def read_training_snapshot(
                         policy.train_start,
                         policy.validation_start,
                     )
-                    expected, excluded, late = conn.exec_driver_sql(
-                        _COUNT_ALL.format(predicate=predicate),
-                        (*parameters, *parameters, *parameters, validation_start),
-                    ).one()
+                    before = _summary(conn, predicate, parameters, validation_start)
                     rows = pending.result()
-            if include_customers:
-                excluded, late = conn.exec_driver_sql(
-                    f"""
-                    SELECT COUNT(*), COUNT(CASE WHEN o.order_date >= %s THEN 1 END)
-                    FROM orders o
-                    JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
-                    WHERE NOT ({predicate})
-                    """,
-                    (validation_start, *parameters),
-                ).one()
-    if expected is not None and expected != len(rows):
-        raise ValueError(
-            f"The training rows changed while they were read: {expected} counted,"
-            f" {len(rows)} read. Run the batch again."
-        )
+    in_window, excluded, fraud, _, late = before
+    if not include_customers:
+        with engine.connect() as fresh:
+            after = _summary(fresh, predicate, parameters, validation_start)
+        if (
+            after != before
+            or in_window != len(rows)
+            or fraud != int(rows["is_fraud"].sum())
+        ):
+            raise ValueError(
+                "The training rows changed while they were read. Run the batch again."
+            )
     return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}
