@@ -111,6 +111,17 @@ def test_cli_trains_and_logs_real_models_after_candidate_failure(
         return _snapshot()
 
     monkeypatch.setattr(retrain, "read_training_snapshot", read)
+    real_train = training.train
+    training_windows = []
+
+    def observe_train(estimator, **kwargs):
+        train_rows, validation_rows = kwargs["labelled_windows"]
+        training_windows.append(train_rows)
+        pd.testing.assert_frame_equal(validation_rows, inputs.validation_rows)
+        assert kwargs["max_model_size_bytes"] == retrain.MAX_ARTIFACT_BYTES
+        return real_train(estimator, **kwargs)
+
+    monkeypatch.setattr(training, "train", observe_train)
     cli = which("retrain-batch", path=str(Path(sys.executable).parent))
     assert cli is not None, "retrain-batch must be installed in the test environment"
     monkeypatch.setattr(
@@ -122,6 +133,8 @@ def test_cli_trains_and_logs_real_models_after_candidate_failure(
         runpy.run_path(cli, run_name="__main__")
     assert status.value.code == 1
     assert snapshots == [engine]
+    first_window, last_window = training_windows
+    assert first_window is last_window
     assert disposed == [True]
     assert "FAILED broken-new-invocation: RuntimeError: candidate failed" in (
         capsys.readouterr().out
@@ -135,6 +148,8 @@ def test_cli_trains_and_logs_real_models_after_candidate_failure(
         params, metrics = run.data.params, run.data.metrics
         assert run.info.status == "FINISHED"
         assert run.data.tags["champion_eligible"] == "False"
+        assert run.data.tags["retrain_mode"] == "evaluation"
+        assert run.data.tags["scores_out_of_sample"] == "True"
         assert params["data_source"] == "labelled_windows"
         assert params["logisticregression__C"] == expected_c
         assert params["logisticregression__random_state"] == "23"
@@ -143,6 +158,7 @@ def test_cli_trains_and_logs_real_models_after_candidate_failure(
         assert run.data.tags["champion_run_id"] == "champion-fixture"
         assert len(run.data.tags["validation_sha256"]) == 64
         assert metrics["train_orders"] == 3
+        assert metrics["eligible_train_orders"] == 3
         assert metrics["validation_orders"] == 4
         assert metrics["train_old_rows"] == 1
         assert metrics["train_new_rows"] == 2

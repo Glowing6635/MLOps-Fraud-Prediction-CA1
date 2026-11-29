@@ -392,6 +392,15 @@ training. Preserve existing final-evaluation artifacts when policy changes.
 - Decision: use the #20 reader and #6 train predicate for the shared RDS snapshot. Count exclusions in the database and score all candidates and the current champion on the same frozen validation input. No window changed. Release mode follows #23.
 - Reason: this lets retraining run independently of the #24 rehearsal tooling and keeps the frozen test rows out of the training process.
 
+- Input handoff (2026-11-27, SpiralSky): pin the approved validation CSV by
+  byte SHA-256 and the fitted champion by numeric registry version and source
+  run ID. Use the versioned candidate roster and D5-01's K.
+- Offline rehearsal: the [#25 fixture](retraining.md#offline-rehearsal) uses
+  synthetic orders in the training window and later exclusion controls. The
+  #22 roster and official frozen validation comparison still need approval.
+  Old and new counts follow order provenance. The #20 and #25 owners still
+  need to agree how to count the first valid label on an older order.
+
 ## D27-01: Wall-clock budget for a practice batch
 
 Recorded 2026-11-20 for [the three-minute pipeline (#27)](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/27)
@@ -416,6 +425,21 @@ target and measure the whole command from invocation to exit. Record the input
 row counts for all three files with each result so the timing has a batch size.
 These allocations are planning assumptions. Verification requires three runs on
 the demo machine and network, each starting from a rebuilt rehearsal database.
+
+## D25-02: Release-mode retraining and its in-sample scores
+
+Recorded 2026-11-26 for [per-batch retraining (#25)](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/25).
+
+- Proposed (SpiralSky, team to confirm): after #23's final evaluation is logged
+  and the #6 holdout switch is authorized, read dated labelled orders from
+  `train_start` onward, including later batches. The reader refuses release
+  while `test_locked = true`.
+- Keep release fits separate from #23. The candidate scores on the frozen
+  validation frame are in-sample where validation orders reached training.
+  Tag release runs `scores_out_of_sample=False` and `champion_eligible=False`
+  and log the champion comparison for the record.
+- Open: #23 evidence, the authorized holdout switch, release proof and the
+  attribution of first valid labels for older orders (D25-01).
 
 ## D26-01 — Apply and verify the deployment settings before rollout
 

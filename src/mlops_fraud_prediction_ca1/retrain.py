@@ -11,11 +11,12 @@ from importlib import import_module
 import pandas as pd
 
 from .champion import SIZE_NOTE_BYTES
-from .rds_reads import read_training_snapshot
+from .rds_reads import read_release_snapshot, read_training_snapshot
 from .splitting import split_orders
 
 TRAIN_AND_LOG_SECONDS = 85
 MAX_ARTIFACT_BYTES = SIZE_NOTE_BYTES  # 50,000,000 bytes, as in D15-03
+MODES = ("evaluation", "release")
 
 
 @dataclass(frozen=True)
@@ -74,11 +75,15 @@ def retrain(
     train_candidate: Callable,
     score_rows: Callable,
     log: Callable[[str], None],
+    mode: str = "evaluation",
 ) -> RetrainReport:
+    if mode not in MODES:
+        raise ValueError(f"Unknown retraining mode: {mode}")
+    release = mode == "release"
     validate_manifest(inputs.models, inputs.engineers)
     validation, split = split_orders(inputs.validation_rows, purpose="validation")
     if (
-        not split["test_locked"]
+        (not release and not split["test_locked"])
         or not inputs.champion_run_id
         or validation.empty
         or split["excluded_rows"]
@@ -93,12 +98,18 @@ def retrain(
         "train_old_rows": len(train_rows) - new_rows,
         "train_new_rows": new_rows,
         "excluded_invalid_label_rows": len(rows) - len(train_rows),
+        "eligible_train_orders": len(train_rows),
         "excluded_rows": exclusions["excluded_date_rows"] + len(rows) - len(train_rows),
     }
+    if release and not new_rows:
+        raise ValueError(
+            f"Release mode found no eligible labelled rows for batch {batch_id}; "
+            "a date cut-off or missing labels would silently exclude it."
+        )
     report = RetrainReport(
         etl_run_id, batch_id, {**counts, "train_orders": len(train_rows)}
     )
-    log(f"etl_run_id={etl_run_id} batch_id={batch_id} {counts}")
+    log(f"mode={mode} etl_run_id={etl_run_id} batch_id={batch_id} {counts}")
     started = time.perf_counter()
     validation_hash = hashlib.sha256(
         validation.to_csv(index=False).encode()
@@ -110,6 +121,9 @@ def retrain(
         raise ValueError("Frozen validation must support average precision.")
 
     def comparison(result):
+        # Release models also fit the frozen validation rows, so their scores are
+        # in-sample (tagged scores_out_of_sample=False): the comparison is logged for
+        # the record but cannot support promotion.
         caught = result.report.at_k.fraud_caught
         ap = result.report.average_precision
         return {
@@ -135,12 +149,15 @@ def retrain(
                 tags={
                     "mlflow.runName": name,
                     "champion_eligible": "False",
+                    "retrain_mode": mode,
+                    "scores_out_of_sample": str(not release),
                     "model": spec.name,
                     "owner": spec.owner,
                     "etl_run_id": etl_run_id,
                     "batch_id": batch_id,
                     "champion_run_id": inputs.champion_run_id,
                     "validation_sha256": validation_hash,
+                    "model_params": repr(dict(spec.params)),
                 },
             )
             report.results[spec.name] = {
@@ -149,6 +166,7 @@ def retrain(
                 "average_precision": result.report.average_precision,
                 "fit_seconds": result.fit_seconds,
                 "mlflow_run_id": run_id,
+                "scores_out_of_sample": not release,
             }
         except Exception as error:  # noqa: BLE001 - isolate each candidate failure
             report.failures[spec.name] = f"{type(error).__name__}: {error}"
@@ -174,8 +192,28 @@ def run_evaluation_mode(
     )
 
 
+def run_release_mode(
+    engine, inputs, *, batch_id, train_candidate, score_rows, etl_run_id=None, log=print
+) -> RetrainReport:
+    """Retrain on all eligible labelled rows, including later batches (after #23).
+
+    Refuses to run while the #6 holdout setting is on. The #23 results and champion
+    artifact are not touched; runs are logged separately under their own names.
+    """
+    return retrain(
+        inputs,
+        batch_id=batch_id,
+        etl_run_id=uuid.uuid4().hex if etl_run_id is None else etl_run_id,
+        read_rows=lambda: read_release_snapshot(engine),
+        train_candidate=train_candidate,
+        score_rows=score_rows,
+        log=log,
+        mode="release",
+    )
+
+
 def main(argv=None) -> int:
-    from .config import create_db_engine, load_settings
+    from . import config
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch_id")
@@ -183,17 +221,24 @@ def main(argv=None) -> int:
         "inputs", help="Trusted module:factory returning EvaluationInputs"
     )
     parser.add_argument("--etl-run-id")
+    parser.add_argument(
+        "--mode",
+        choices=MODES,
+        default="evaluation",
+        help="release trains on all eligible rows once the #6 holdout setting is off",
+    )
     args = parser.parse_args(argv)
     module, separator, factory = args.inputs.partition(":")
     if not separator or not module or not factory:
         parser.error("inputs must be module:factory")
     from .training import score_labelled_rows, train
 
-    settings = load_settings()
+    settings = config.load_settings()
     inputs = getattr(import_module(module), factory)()
-    engine = create_db_engine(settings)
+    engine = config.create_db_engine(settings)
     try:
-        report = run_evaluation_mode(
+        run = run_release_mode if args.mode == "release" else run_evaluation_mode
+        report = run(
             engine,
             inputs,
             batch_id=args.batch_id,

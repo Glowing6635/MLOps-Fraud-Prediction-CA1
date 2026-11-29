@@ -87,3 +87,31 @@ def read_training_snapshot(engine: Engine) -> tuple[pd.DataFrame, dict[str, int]
                 (validation_start, *parameters),
             ).one()
     return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}
+
+
+def read_release_snapshot(engine: Engine) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Read every labelled order for release training, from one MySQL snapshot.
+
+    Allowed only once the #6 holdout setting is off (`test_locked = false`), so no
+    upper order-date cut-off applies and later batches are included. Orders without a
+    usable date or dated before the training start are the only exclusions, and they
+    are counted.
+    """
+    if load_policy().test_locked:
+        raise ValueError("Release mode needs the #6 holdout setting off (test_locked).")
+    predicate, parameters = sql_date_predicate(purpose="analysis")
+    with engine.connect() as conn:
+        conn.execution_options(isolation_level="REPEATABLE READ")
+        with conn.begin():
+            rows = _read(conn, predicate, parameters)
+            (excluded,) = conn.exec_driver_sql(
+                f"""
+                SELECT COUNT(*)
+                FROM orders o
+                JOIN batches ob ON ob.batch_id = o.batch_id
+                JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
+                WHERE NOT ({predicate})
+                """,
+                parameters,
+            ).one()
+    return rows, {"excluded_date_rows": excluded, "excluded_late_rows": 0}

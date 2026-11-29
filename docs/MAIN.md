@@ -13,8 +13,8 @@
   database.
 - [Training harness](training.md) — how to train and re-run a model, and what
   each MLflow run records.
-- [Per-batch retraining](retraining.md) — evaluation-mode entry point, inputs,
-  counts and MLflow evidence.
+- [Per-batch retraining](retraining.md) — evaluation-mode entry point, offline
+  rehearsal, gated release mode and remaining acceptance checks.
 - [Champion selection and rollback](champion.md) — compare validation runs,
   register the top two and manage aliases.
 
