@@ -67,8 +67,10 @@ SELECT
     COUNT(CASE WHEN NOT ({predicate}) THEN 1 END),
     COALESCE(SUM(CASE WHEN {predicate} THEN l.is_fraud END), 0),
     COALESCE(SUM(CASE WHEN {predicate} THEN CRC32(CONCAT_WS('|',
-        o.country_code, o.order_id, o.batch_id, o.collect_type, o.payment_method,
-        o.order_value, o.num_items_ordered, o.order_date, l.customer_id, l.is_fraud
+        IFNULL(o.country_code, '~'), IFNULL(o.order_id, '~'), IFNULL(o.batch_id, '~'),
+        IFNULL(o.collect_type, '~'), IFNULL(o.payment_method, '~'),
+        IFNULL(o.order_value, '~'), IFNULL(o.num_items_ordered, '~'),
+        IFNULL(o.order_date, '~'), IFNULL(l.customer_id, '~'), IFNULL(l.is_fraud, '~')
     )) END), 0),
     COUNT(CASE WHEN NOT ({predicate}) AND o.order_date >= %s THEN 1 END)
 FROM orders o
