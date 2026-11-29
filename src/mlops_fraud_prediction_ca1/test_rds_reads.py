@@ -265,3 +265,67 @@ def test_the_validation_window_is_saved_and_follows_database_changes(
     changed = read()
     assert changed.attrs["source"] == "database"
     assert changed["order_value"].astype(float).tolist() == [77.0]
+
+
+def test_the_rows_of_a_new_batch_are_added_to_the_saved_rows(
+    database, write_batch, tmp_path
+):
+    import pandas as pd
+
+    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+
+    _load_two_orders(database, write_batch)
+    first, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert first.attrs["source"] == "database"
+
+    load_files(
+        database,
+        *write_batch("2", [customer(2)], [order("o2", "2023-01-06")], ["MY,o2,c1,1"]),
+    )
+    fresh, _ = read_training_snapshot(database)
+    grown, counts = read_training_snapshot(database, cache_dir=tmp_path)
+    assert grown.attrs["source"] == "local copy and new rows"
+    pd.testing.assert_frame_equal(grown, fresh)
+    assert grown["order_id"].tolist() == ["train", "o2"]
+    assert counts["excluded_date_rows"] == 1
+
+    again, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert again.attrs["source"] == "local copy"
+    pd.testing.assert_frame_equal(again, fresh)
+
+
+def test_a_label_that_arrives_late_for_a_stored_batch_is_found_by_a_full_read(
+    database, write_batch, tmp_path
+):
+    import pandas as pd
+
+    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+
+    load_files(
+        database,
+        *write_batch(
+            "base",
+            [customer(1)],
+            [order("labelled", "2023-01-05"), order("waiting", "2023-01-06")],
+            ["MY,labelled,c1,0"],
+        ),
+    )
+    first, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert first["order_id"].tolist() == ["labelled"]
+
+    # The loader needs an order in each batch, so this one has an order outside the
+    # training window besides the late label.
+    load_files(
+        database,
+        *write_batch(
+            "2",
+            [customer(2)],
+            [order("elsewhere", "2022-01-01")],
+            ["MY,waiting,c1,1", "MY,elsewhere,c1,0"],
+        ),
+    )
+    fresh, _ = read_training_snapshot(database)
+    rows, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert fresh["order_id"].tolist() == ["labelled", "waiting"]
+    assert rows.attrs["source"] == "database"
+    pd.testing.assert_frame_equal(rows, fresh)

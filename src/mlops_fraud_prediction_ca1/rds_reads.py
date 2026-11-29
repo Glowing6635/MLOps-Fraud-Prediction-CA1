@@ -300,6 +300,63 @@ def _write_cache(
         return
 
 
+def _read_basis(directory: Path, key: dict, name: str) -> pd.DataFrame | None:
+    """The saved rows for the same window and columns, whatever summary they were saved
+    for, when the file is the one that was written. They are the starting point for
+    adding the rows of new batches. Any problem reading the copy means there is none."""
+    rows_file, meta_file = _cache_files(name)
+    try:
+        meta = json.loads((directory / meta_file).read_text(encoding="utf-8"))
+        saved = meta.get("key", {})
+        if any(
+            saved.get(item) != key[item] for item in ("version", "window", "columns")
+        ):
+            return None
+        data = (directory / rows_file).read_bytes()
+        if meta.get("sha256") != hashlib.sha256(data).hexdigest():
+            return None
+        rows = pickle.loads(data)
+    except Exception:  # noqa: BLE001 - an unreadable copy falls back to the database
+        return None
+    if not isinstance(rows, pd.DataFrame) or list(rows.columns) != [
+        *_TRAINING_COLUMNS,
+        "row_checksum",
+    ]:
+        return None
+    return rows
+
+
+def _with_new_batches(
+    engine: Engine,
+    basis: pd.DataFrame,
+    predicate: str,
+    parameters: tuple,
+    summary: tuple,
+) -> pd.DataFrame | None:
+    """The saved rows plus the window's rows from batches the copy has none of, but only
+    when together they add up to the snapshot summary. A later batch adds orders and
+    labels and never changes a stored row, so this is usually all that changed. If
+    anything else changed, such as a label for a stored order or an edited value, the
+    totals differ and there is no result, which means a full read."""
+    known = sorted(set(basis["batch_id"].fillna("~")))
+    if not known:
+        return None
+    clause = f"({predicate}) AND IFNULL(o.batch_id, '~') NOT IN ({', '.join(['%s'] * len(known))})"
+    with engine.connect() as connection:
+        new = _read(
+            connection,
+            clause,
+            (*parameters, *known),
+            include_customers=False,
+            ordered=False,
+            checksum=True,
+        )
+    rows = pd.concat([basis, new], ignore_index=True).sort_values(
+        _SORT_COLUMNS, ignore_index=True
+    )
+    return rows if _adds_up(rows, summary) else None
+
+
 def _read_checked_window(
     engine: Engine, purpose: str, cache_dir: Path | None
 ) -> tuple[pd.DataFrame, tuple]:
@@ -337,9 +394,18 @@ def _read_checked_window(
                 started = time.perf_counter()
                 before = _summary(conn, predicate, parameters, summary_start)
                 seconds = time.perf_counter() - started
-                saved = _read_cache(cache_dir, _cache_key(before, *window), name)
+                key = _cache_key(before, *window)
+                saved = _read_cache(cache_dir, key, name)
                 if saved is not None and _adds_up(saved, before):
                     rows, source = saved, "local copy"
+                else:
+                    basis = _read_basis(cache_dir, key, name)
+                    if basis is not None:
+                        rows = _with_new_batches(
+                            engine, basis, predicate, parameters, before
+                        )
+                        if rows is not None:
+                            source = "local copy and new rows"
             if rows is None:
                 with ThreadPoolExecutor(1) as pool:
                     pending = pool.submit(read_all)
@@ -348,13 +414,12 @@ def _read_checked_window(
                         before = _summary(conn, predicate, parameters, summary_start)
                         seconds = time.perf_counter() - started
                     rows = pending.result()
-    if source == "database":
-        if not _adds_up(rows, before):
-            raise ValueError(
-                f"The {purpose} rows changed while they were read. Run the batch again."
-            )
-        if cache_dir is not None:
-            _write_cache(cache_dir, _cache_key(before, *window), rows, name)
+    if source == "database" and not _adds_up(rows, before):
+        raise ValueError(
+            f"The {purpose} rows changed while they were read. Run the batch again."
+        )
+    if source != "local copy" and cache_dir is not None:
+        _write_cache(cache_dir, _cache_key(before, *window), rows, name)
     rows = rows.drop(columns="row_checksum")
     rows.attrs["source"] = source
     rows.attrs["fingerprint_seconds"] = seconds

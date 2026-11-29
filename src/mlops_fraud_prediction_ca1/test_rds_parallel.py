@@ -111,12 +111,13 @@ SNAPSHOT_ROWS = [
 
 
 def _full(row):
-    """A short test row (country, order, date, fraud, checksum) as a full read row."""
-    country, order, day, fraud, checksum = row
+    """A short test row (country, order, date, fraud, checksum, batch) as a full read row.
+    The batch is `base` when the row has none."""
+    country, order, day, fraud, checksum, *batch = row
     return (
         country,
         order,
-        "base",
+        batch[0] if batch else "base",
         "pickup",
         "balance",
         5,
@@ -169,6 +170,13 @@ class SnapshotConnection:
         if "COUNT(CASE" in sql:
             self.engine.log.append(("summary", None))
             return SnapshotResult(self.engine.summary)
+        if "NOT IN" in sql:
+            # The rows of batches whose IDs are among the parameters are left out.
+            self.engine.log.append(("delta", sql))
+            known = set(parameters)
+            return SnapshotResult(
+                [_full(r) for r in self.engine.rows if _full(r)[2] not in known]
+            )
         low, high = (
             date.fromisoformat(parameters[-2]),
             date.fromisoformat(parameters[-1]),
@@ -357,3 +365,71 @@ def test_the_validation_window_is_checked_and_saved_beside_the_training_window(
             include_customers=False,
             cache_dir=tmp_path / "empty",
         )
+
+
+NEW_BATCH_ROWS = [
+    ("PK", "n1", date(2023, 1, 5), 1, 777, "new"),
+    ("MY", "n2", date(2023, 1, 6), 0, 888, "new"),
+]
+WITH_NEW_BATCH = (3 + 2, 7, 1 + 1, 123456 + 777 + 888, 4)
+
+
+def _delta_reads(engine):
+    return [step for step, _ in engine.log].count("delta")
+
+
+def test_the_rows_of_a_new_batch_are_added_to_the_saved_rows_without_a_full_read(
+    tmp_path,
+):
+    rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY), cache_dir=tmp_path)
+
+    grown = SnapshotEngine(WITH_NEW_BATCH, SNAPSHOT_ROWS + NEW_BATCH_ROWS)
+    rows, _ = rds_reads.read_training_snapshot(grown, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "local copy and new rows"
+    assert _reads(grown) == 0 and _delta_reads(grown) == 1
+    assert "row_checksum" not in rows.columns
+
+    fresh, _ = rds_reads.read_training_snapshot(
+        SnapshotEngine(WITH_NEW_BATCH, SNAPSHOT_ROWS + NEW_BATCH_ROWS)
+    )
+    pd.testing.assert_frame_equal(rows, fresh)
+
+    # The copy was saved again for the larger window, so the next run needs nothing.
+    again = SnapshotEngine(WITH_NEW_BATCH, SNAPSHOT_ROWS + NEW_BATCH_ROWS)
+    cached, _ = rds_reads.read_training_snapshot(again, cache_dir=tmp_path)
+    assert cached.attrs["source"] == "local copy"
+    assert _reads(again) == 0 and _delta_reads(again) == 0
+
+
+def test_an_edited_stored_row_is_not_hidden_by_adding_new_batch_rows(tmp_path):
+    rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY), cache_dir=tmp_path)
+
+    edited = [r[:4] + (r[4] + (543 if r[1] == "b" else 0),) for r in SNAPSHOT_ROWS]
+    summary = (3 + 2, 7, 1 + 1, 123456 + 543 + 777 + 888, 4)
+    engine = SnapshotEngine(summary, edited + NEW_BATCH_ROWS)
+    rows, _ = rds_reads.read_training_snapshot(engine, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "database" and _reads(engine) > 0
+    assert sorted(rows["order_id"]) == ["a", "b", "d", "n1", "n2"]
+
+
+def test_a_label_that_arrives_late_for_a_stored_batch_means_a_full_read(tmp_path):
+    rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY), cache_dir=tmp_path)
+
+    late = ("PK", "late1", date(2023, 1, 7), 1, 999)
+    summary = (3 + 1, 7, 1 + 1, 123456 + 999, 4)
+    engine = SnapshotEngine(summary, SNAPSHOT_ROWS + [late])
+    rows, _ = rds_reads.read_training_snapshot(engine, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "database" and _reads(engine) > 0
+    assert "late1" in set(rows["order_id"])
+
+
+def test_saved_rows_for_another_window_are_not_a_starting_point(tmp_path):
+    rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY), cache_dir=tmp_path)
+    meta = tmp_path / "training_rows.json"
+    text = meta.read_text(encoding="utf-8").replace("2022-11-12", "2022-11-13")
+    meta.write_text(text, encoding="utf-8")
+
+    grown = SnapshotEngine(WITH_NEW_BATCH, SNAPSHOT_ROWS + NEW_BATCH_ROWS)
+    rows, _ = rds_reads.read_training_snapshot(grown, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "database"
+    assert _delta_reads(grown) == 0
