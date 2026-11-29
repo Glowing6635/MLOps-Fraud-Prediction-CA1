@@ -135,8 +135,11 @@ attached RDS security group ID at the same time. Keep `db.env` outside Git.
 
 From the checkout root in a fresh lab session, set `lab_account_id` and
 `rds_sg_id` to those IDs and replace `dev` with your operator label (one to seven lowercase letters or digits).
-Continue only if `check_target` succeeds. Record the names and each successful
-creation in a private inventory. On any failure go to
+Continue only if `check_target` succeeds. Keep the generated names unchanged
+throughout the attempt. This excludes the team environment, CNAME, SSM path
+and databases. Preflight also checks the team's deployed artifact bucket and
+rejects names already known to Beanstalk. Record the account, region, names
+and each successful creation in a private inventory. On any failure go to
 [Disposable cleanup](#disposable-cleanup).
 
 ```bash
@@ -150,43 +153,61 @@ rds_instance_id=fraud-db
 operator=dev
 suffix=$(python3 -c 'import secrets; print(secrets.token_hex(4))')
 ENV_NAME="p26-${operator}-${suffix}"
-CNAME_PREFIX="${ENV_NAME}-${lab_account_id}"
+CNAME_PREFIX="${ENV_NAME}-${lab_account_id:-}"
 ARTIFACT_BUCKET="mlflow-${CNAME_PREFIX}"
 SSM_PREFIX="/mlflow-${ENV_NAME}/"
 DB_NAME="m${ENV_NAME//-/}"
 AUTH_DB="${DB_NAME}auth"
 DB_USER="$DB_NAME"
 export EB_ENV_NAME="$ENV_NAME" SSM_PREFIX
-unset MLFLOW_TEAM_REDEPLOY
+unset MLFLOW_TEAM_REDEPLOY environment_id environment_arn
 parameter_names=()
+
+check_disposable_names() {
+  # Require the exact generated values, including the SSM slashes used on writes.
+  [[ ${operator:-} =~ ^[a-z0-9]{1,7}$ && ${suffix:-} =~ ^[a-f0-9]{8}$ &&
+     ${lab_account_id:-} =~ ^[0-9]{12}$ &&
+     ${ENV_NAME:-} == "p26-${operator}-${suffix}" &&
+     ${EB_ENV_NAME:-} == "$ENV_NAME" &&
+     ${CNAME_PREFIX:-} == "$ENV_NAME-$lab_account_id" &&
+     ${SSM_PREFIX:-} == "/mlflow-$ENV_NAME/" &&
+     ${ARTIFACT_BUCKET:-} == "mlflow-$CNAME_PREFIX" &&
+     ${DB_NAME:-} == "m${ENV_NAME//-/}" &&
+     ${AUTH_DB:-} == "${DB_NAME}auth" &&
+     ${DB_USER:-} == "$DB_NAME" ]]
+}
 
 check_target() {
   local account team_uri team_bucket existing cname_free image registry tag
-  [[ $operator =~ ^[a-z0-9]{1,7}$ && $suffix =~ ^[a-f0-9]{8}$ &&
-     $lab_account_id =~ ^[0-9]{12}$ && $DB_NAME =~ ^[a-z0-9]+$ &&
-     $AUTH_DB =~ ^[a-z0-9]+$ && $DB_USER == "$DB_NAME" ]] || return 1
-  [[ ${EB_ENV_NAME,,} != mlflow && ${CNAME_PREFIX,,} != sp-buy-mlflow &&
-     ${SSM_PREFIX,,} != /mlflow/ && ${DB_NAME,,} != mlflow && ${DB_NAME,,} != mlflow_auth &&
-     ${AUTH_DB,,} != mlflow && ${AUTH_DB,,} != mlflow_auth ]] || return 1
-  account=$(aws sts get-caller-identity --query Account --output text) || return
-  [[ $account == "$lab_account_id" && $rds_sg_id =~ ^sg-[0-9a-f]+$ ]] || return 1
+  if ! check_disposable_names; then
+    printf 'Choose fresh disposable names using step 0.\n' >&2
+    return 1
+  fi
+  [[ $lab_region == us-east-1 && $rds_sg_id =~ ^sg-[0-9a-f]+$ ]] || return 1
+  account=$(aws sts get-caller-identity --region "$lab_region" --query Account --output text) || return
+  [[ $account == "$lab_account_id" ]] || return 1
   team_uri=$(aws elasticbeanstalk describe-configuration-settings \
-    --application-name mlflow-server --environment-name mlflow \
-    --query "ConfigurationSettings[?DeploymentStatus=='deployed'].OptionSettings[] | [?Namespace=='aws:elasticbeanstalk:application:environment' && OptionName=='MLFLOW_ARTIFACTS_DESTINATION'].Value | [0]" \
+    --region "$lab_region" --application-name mlflow-server --environment-name mlflow \
+    --query "ConfigurationSettings[?DeploymentStatus=='deployed'].OptionSettings[] | [?Namespace=='aws:elasticbeanstalk:application:environment' && OptionName=='MLFLOW_ARTIFACTS_DESTINATION'] | length(@) == \`1\` && [0].Value" \
     --output text) || return
   [[ $team_uri == s3://*/* ]] || return 1
   team_bucket=${team_uri#s3://}
-  [[ $ARTIFACT_BUCKET != "${team_bucket%%/*}" ]] || return 1
-  existing=$(aws elasticbeanstalk describe-environments --application-name mlflow-server \
-    --environment-names "$ENV_NAME" --query 'length(Environments)' --output text) || return
-  cname_free=$(aws elasticbeanstalk check-dns-availability --cname-prefix "$CNAME_PREFIX" \
+  team_bucket=${team_bucket%%/*}
+  [[ $team_bucket =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || return 1
+  if [[ $ARTIFACT_BUCKET == "$team_bucket" ]]; then
+    printf 'The artifact bucket is used by the team environment.\n' >&2
+    return 1
+  fi
+  existing=$(aws elasticbeanstalk describe-environments --region "$lab_region" --application-name mlflow-server \
+    --environment-names "$ENV_NAME" --include-deleted --query 'length(Environments)' --output text) || return
+  cname_free=$(aws elasticbeanstalk check-dns-availability --region "$lab_region" --cname-prefix "$CNAME_PREFIX" \
     --query Available --output json) || return
   [[ $existing == 0 && $cname_free == true ]] || return 1
   image=$(python3 -c 'import json; print(json.load(open("Dockerrun.aws.json"))["Image"]["Name"])') || return
   registry="$lab_account_id.dkr.ecr.$lab_region.amazonaws.com/mlflow-server:"
   [[ $image == "$registry"* ]] || return 1
   tag=${image#"$registry"}
-  aws ecr describe-images --repository-name mlflow-server --image-ids "imageTag=$tag" >/dev/null
+  aws ecr describe-images --region "$lab_region" --repository-name mlflow-server --image-ids "imageTag=$tag" >/dev/null
 }
 check_target && printf '%s\n' "$ENV_NAME" "$CNAME_PREFIX" "$ARTIFACT_BUCKET" "$SSM_PREFIX" "$DB_NAME" "$AUTH_DB" "$DB_USER"
 ```
@@ -332,16 +353,27 @@ MLFLOW_ARTIFACTS_DESTINATION="s3://$ARTIFACT_BUCKET/artifacts" \
   ./deploy.sh "$CNAME_PREFIX" --create-only
 ```
 
-Record the saved config name and the `Environment ID` printed before the
-wait, even on timeout. Enter the printed ID after the command returns.
+Record the saved config name and the `Environment ID` from the create response
+in your private inventory, even if the wait or health check fails. Use the
+`Environment ID` under `Environment details for: <your ENV_NAME>` before
+`Printing Status:`. Confirm the application is `mlflow-server` and the region
+is `us-east-1` in that response. Enter the ID after the command returns.
 
 ```bash
-read -r -p 'Environment ID from eb create: ' environment_id
-environment_arn="arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME"
+record_trial_environment() {
+  local create_id
+  unset environment_id environment_arn
+  IFS= read -r -p 'Environment ID from eb create: ' create_id || return
+  [[ $create_id =~ ^e-[a-z0-9]+$ ]] || return 1
+  environment_id=$create_id
+  environment_arn="arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME"
+}
+record_trial_environment
 ```
 
-If no ID printed, reconcile creation with the lab owner using the attempt
-tag and provider events before removing its dependencies.
+If the create response did not print the ID, stop teardown and ask the lab
+owner to reconcile the create using provider events before removing its
+dependencies. An ID found by name alone is insufficient.
 
 **6. Check health.** Look for `Health: Green` in the deployment output and
 confirm that the saved setting contains your group and the URL returns OK.
@@ -378,30 +410,40 @@ that `aws sts get-caller-identity --query Account --output text` still prints
 `lab_account_id` and that both region variables are still `us-east-1`.
 
 1. If creation was attempted, use the ID and ARN recorded in step 5. The
-   following command verifies that the ID still resolves to the same ARN and
-   carries the attempt tag. It then terminates by ID and waits. If it fails,
+   following command verifies the account and region, then checks that the name
+   resolves to a single record with the recorded ID and ARN. It verifies the
+   attempt tag before terminating by ID and waiting. If it fails,
    leave the app's dependencies intact while you reconcile the environment.
    Remove any open operator /32 even if this check fails. If the lab owner
    confirms the create never reached AWS, skip the termination.
 
    ```bash
    terminate_trial() {
-     local details arn status tag
-     [[ ${environment_id:-} =~ ^e-[a-z0-9]+$ && $ENV_NAME =~ ^p26-[a-z0-9]{1,7}-[a-f0-9]{8}$ ]] || return 1
-     details=$(aws elasticbeanstalk describe-environments --application-name mlflow-server \
-       --environment-ids "$environment_id" --include-deleted \
-       --query 'Environments[0].[EnvironmentArn,Status]' --output text) || return
-     IFS=$'\t' read -r arn status <<< "$details"
-     [[ $arn == "$environment_arn" &&
-        $arn == "arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME" ]] || return 1
-     if [[ $status == Terminated ]]; then return 0; fi
-     tag=$(aws elasticbeanstalk list-tags-for-resource --resource-arn "$arn" \
+     local account details found_id arn status tag
+     [[ ${environment_id:-} =~ ^e-[a-z0-9]+$ && ${ENV_NAME:-} =~ ^p26-[a-z0-9]{1,7}-[a-f0-9]{8}$ &&
+        ${lab_account_id:-} =~ ^[0-9]{12}$ && ${lab_region:-} == us-east-1 &&
+        ${AWS_DEFAULT_REGION:-} == "$lab_region" && ${AWS_REGION:-} == "$lab_region" &&
+        ${environment_arn:-} == "arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME" ]] || return 1
+     account=$(aws sts get-caller-identity --region "$lab_region" --query Account --output text) || return
+     [[ $account == "$lab_account_id" ]] || return 1
+     details=$(aws elasticbeanstalk describe-environments --region "$lab_region" \
+       --application-name mlflow-server --environment-names "$ENV_NAME" --include-deleted \
+       --query 'Environments[].[EnvironmentId,EnvironmentArn,Status]' --output text) || return
+     [[ -n $details && $details != *$'\n'* ]] || return 1
+     IFS=$'\t' read -r found_id arn status <<< "$details"
+     [[ $found_id == "$environment_id" && $arn == "$environment_arn" ]] || return 1
+     case "$status" in
+       Terminated) return 0 ;;
+       Terminating|Launching|Updating|Ready|Aborting|LinkingFrom|LinkingTo) ;;
+       *) return 1 ;;
+     esac
+     tag=$(aws elasticbeanstalk list-tags-for-resource --region "$lab_region" --resource-arn "$arn" \
        --query "ResourceTags[?Key=='P26Attempt'].Value | [0]" --output text) || return
      [[ $tag == "$ENV_NAME" ]] || return 1
      if [[ $status != Terminating ]]; then
-       aws elasticbeanstalk terminate-environment --environment-id "$environment_id" || return
+       aws elasticbeanstalk terminate-environment --region "$lab_region" --environment-id "$environment_id" || return
      fi
-     aws elasticbeanstalk wait environment-terminated --environment-ids "$environment_id" --include-deleted
+     aws elasticbeanstalk wait environment-terminated --region "$lab_region" --environment-ids "$environment_id" --include-deleted
    }
    terminate_trial
    ```

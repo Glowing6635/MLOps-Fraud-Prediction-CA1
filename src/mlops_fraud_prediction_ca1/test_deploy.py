@@ -199,13 +199,16 @@ def test_team_opt_in_only_redeploys(run_deploy, tmp_path, existing):
         assert "must already exist" in result.stderr
 
 
-def run_doc_block(marker, setup, tmp_path, *, stdin=""):
+def run_doc_block(marker, setup, tmp_path, *, stdin="", before_call=""):
     blocks = re.findall(
         r"^[ \t]*```bash\n(.*?)^[ \t]*```",
         DEPLOY.with_name("DEPLOY.md").read_text(encoding="utf-8"),
         flags=re.MULTILINE | re.DOTALL,
     )
     block = next(block for block in blocks if marker in block)
+    if before_call:
+        definitions, call = block.rstrip().rsplit("\n", 1)
+        block = f"{definitions}\n{before_call}\n{call}"
     return subprocess.run(
         ["bash", "-eu", "-c", f"{setup}\n{block}"],
         cwd=tmp_path,
@@ -292,35 +295,58 @@ trap 'test "${#parameter_names[@]}" = 4' EXIT
 
 
 @pytest.mark.parametrize(
-    ("owner", "status", "returncode", "terminated", "waited"),
+    ("scenario", "status", "returncode", "terminated", "waited"),
     [
-        ("other", "Ready", 1, False, False),
-        ("same", "Ready", 0, True, True),
-        ("same", "Terminating", 0, False, True),
-        ("same", "Terminated", 0, False, False),
+        ("missing-id", "Ready", 1, False, False),
+        ("different-id", "Ready", 1, False, False),
+        ("different-arn", "Ready", 1, False, False),
+        ("wrong-region", "Ready", 1, False, False),
+        ("wrong-account", "Ready", 1, False, False),
+        ("missing-name", "Ready", 1, False, False),
+        ("reused-name", "Terminated", 1, False, False),
+        ("wrong-tag", "Ready", 1, False, False),
+        ("matching", "Ready", 0, True, True),
+        ("matching", "Terminating", 0, False, True),
+        ("matching", "Terminated", 0, False, False),
     ],
 )
-def test_quickstart_cleanup_checks_attempt_tag_and_terminates_by_id(
-    tmp_path, owner, status, returncode, terminated, waited
+def test_quickstart_cleanup_terminates_only_the_recorded_id(
+    tmp_path, scenario, status, returncode, terminated, waited
 ):
     result = run_doc_block(
         "terminate_trial()",
         f"""lab_account_id={ACCOUNT}
-lab_region=us-east-1 ENV_NAME=p26-glowing-01234567 environment_id=e-fixture123
+lab_region=us-east-1 ENV_NAME=p26-dev-01234567 environment_id=e-fixture123
+AWS_REGION=$lab_region AWS_DEFAULT_REGION=$lab_region
 environment_arn="arn:aws:elasticbeanstalk:$lab_region:$lab_account_id:environment/mlflow-server/$ENV_NAME"
+scenario={scenario}
+if [[ $scenario == missing-id ]]; then unset environment_id; fi
+if [[ $scenario == wrong-region ]]; then AWS_REGION=us-west-2; fi
 aws() {{
-    [[ $1 == elasticbeanstalk ]] || return 99
-    case "$2" in
-        describe-environments)
-            [[ "$*" == *"--environment-ids $environment_id --include-deleted"* ]] || return 99
-            printf '%s\\t%s\\n' "$environment_arn" "{status}" ;;
-        list-tags-for-resource)
-            [[ $4 == "$environment_arn" ]] || return 99
-            if [[ {owner} == same ]]; then printf '%s\\n' "$ENV_NAME"; else echo different; fi ;;
-        terminate-environment)
-            [[ "$*" == "elasticbeanstalk terminate-environment --environment-id $environment_id" ]] && touch terminated ;;
-        wait)
-            [[ "$*" == "elasticbeanstalk wait environment-terminated --environment-ids $environment_id --include-deleted" ]] && touch waited ;;
+    printf '%s\\n' "$1 $2" >> aws-invoked
+    [[ "$3 $4" == "--region $lab_region" || "$2" == wait ]] || return 99
+    case "$1 $2" in
+        'sts get-caller-identity')
+            if [[ $scenario == wrong-account ]]; then echo 999999999999; else echo {ACCOUNT}; fi ;;
+        'elasticbeanstalk describe-environments')
+            [[ "$*" == *"--environment-names $ENV_NAME --include-deleted"* ]] || return 99
+            local found_id=$environment_id arn=$environment_arn
+            if [[ $scenario == missing-name ]]; then return 0; fi
+            if [[ $scenario == different-id ]]; then found_id=e-other123; fi
+            if [[ $scenario == different-arn ]]; then arn="${{environment_arn}}-other"; fi
+            printf '%s\\t%s\\t%s\\n' "$found_id" "$arn" "{status}"
+            if [[ $scenario == reused-name ]]; then
+                printf '%s\\t%s\\t%s\\n' e-replacement123 "$arn" Ready
+            fi ;;
+        'elasticbeanstalk list-tags-for-resource')
+            [[ "$5 $6" == "--resource-arn $environment_arn" ]] || return 99
+            if [[ $scenario == wrong-tag ]]; then echo different; else echo "$ENV_NAME"; fi ;;
+        'elasticbeanstalk terminate-environment')
+            [[ "$*" == "elasticbeanstalk terminate-environment --region $lab_region --environment-id $environment_id" ]] &&
+                touch terminated ;;
+        'elasticbeanstalk wait')
+            [[ "$*" == "elasticbeanstalk wait environment-terminated --region $lab_region --environment-ids $environment_id --include-deleted" ]] &&
+                touch waited ;;
         *) return 99 ;;
     esac
 }}""",
@@ -330,44 +356,122 @@ aws() {{
     assert result.returncode == returncode, result.stderr
     assert (tmp_path / "terminated").exists() == terminated
     assert (tmp_path / "waited").exists() == waited
+    if scenario in {"missing-id", "wrong-region"}:
+        assert not (tmp_path / "aws-invoked").exists()
+    elif scenario == "wrong-account":
+        assert (tmp_path / "aws-invoked").read_text() == "sts get-caller-identity\n"
 
 
-@pytest.mark.parametrize("team_bucket_collision", [False, True])
-def test_quickstart_checks_the_live_team_bucket_in_preflight(
-    tmp_path, team_bucket_collision
+@pytest.mark.parametrize(
+    ("operator_input", "returncode"),
+    [("e-create123\n", 0), ("\n", 1), ("None\n", 1)],
+)
+def test_quickstart_records_only_a_valid_create_id(
+    tmp_path, operator_input, returncode
 ):
+    result = run_doc_block(
+        "record_trial_environment()",
+        f"""lab_account_id={ACCOUNT}
+lab_region=us-east-1 ENV_NAME=p26-dev-01234567
+environment_id=e-stale123 environment_arn=stale
+trap 'printf "%s\\n" "${{environment_id-}}" "${{environment_arn-}}"' EXIT
+""",
+        tmp_path,
+        stdin=operator_input,
+    )
+
+    assert result.returncode == returncode, result.stderr
+    if returncode == 0:
+        assert result.stdout.splitlines() == [
+            "e-create123",
+            f"arn:aws:elasticbeanstalk:us-east-1:{ACCOUNT}:environment/mlflow-server/p26-dev-01234567",
+        ]
+    else:
+        assert not result.stdout.strip()
+
+
+@pytest.fixture
+def quickstart_preflight(tmp_path):
     server = tmp_path / "mlflow-server"
     server.mkdir()
     (server / "Dockerrun.aws.json").write_text(
         f'{{"Image": {{"Name": "{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com/mlflow-server:test"}}}}',
         encoding="utf-8",
     )
-    team_bucket = (
-        "mlflow-p26-dev-01234567-123456789012"
-        if team_bucket_collision
-        else "existing-team-artifact-bucket"
-    )
-    result = run_doc_block(
-        "check_target()",
-        f"""lab_account_id={ACCOUNT}
+
+    def run(*, before_call="", team_uri="s3://fixture-team-bucket/artifacts", count=0):
+        return run_doc_block(
+            "check_target()",
+            f"""lab_account_id={ACCOUNT}
 rds_sg_id=sg-0123456789abcdef0
 python3() {{
     if [[ $2 == *token_hex* ]]; then echo 01234567; else command python3 "$@"; fi
 }}
 aws() {{
+    printf '%s\\n' "$1 $2" >> aws-invoked
+    [[ "$3 $4" == "--region us-east-1" ]] || return 99
     case "$1 $2" in
         'sts get-caller-identity') echo {ACCOUNT} ;;
-        'elasticbeanstalk describe-configuration-settings') echo s3://{team_bucket}/artifacts ;;
-        'elasticbeanstalk describe-environments') echo 0 ;;
+        'elasticbeanstalk describe-configuration-settings') echo {team_uri} ;;
+        'elasticbeanstalk describe-environments')
+            [[ "$*" == *"--environment-names $ENV_NAME --include-deleted"* ]] || return 99
+            echo {count} ;;
         'elasticbeanstalk check-dns-availability') echo true ;;
-        'ecr describe-images') [[ "${{6:-}}" == imageTag=test ]] && touch image-checked ;;
+        'ecr describe-images') [[ "${{8:-}}" == imageTag=test ]] && touch image-checked ;;
         *) return 99 ;;
     esac
 }}""",
-        tmp_path,
-    )
+            tmp_path,
+            before_call=before_call,
+        )
 
-    assert result.returncode == int(team_bucket_collision), result.stderr
-    assert (server / "image-checked").exists() != team_bucket_collision
-    if not team_bucket_collision:
+    return run
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "EB_ENV_NAME=mlflow",
+        "EB_ENV_NAME=",
+        "CNAME_PREFIX=SP-BUY-MLFLOW",
+        "CNAME_PREFIX=",
+        "SSM_PREFIX=/mlflow/",
+        "SSM_PREFIX=/mlflow",
+        "SSM_PREFIX=/mlflow-p26-dev-01234567",
+        "SSM_PREFIX=/mlflow-p26-dev-01234567//",
+        "SSM_PREFIX=",
+        "ARTIFACT_BUCKET=",
+        "DB_NAME=mlflow",
+        "DB_NAME=",
+        "AUTH_DB=mlflow_auth",
+        "AUTH_DB=",
+    ],
+)
+def test_quickstart_refuses_protected_or_noncanonical_names(
+    tmp_path, quickstart_preflight, override
+):
+    result = quickstart_preflight(before_call=override)
+
+    assert result.returncode == 1
+    assert "Choose fresh disposable names" in result.stderr
+    assert not (tmp_path / "mlflow-server" / "aws-invoked").exists()
+
+
+@pytest.mark.parametrize(
+    ("team_uri", "count", "expected"),
+    [
+        ("s3://fixture-team-bucket/artifacts", 0, 0),
+        ("s3://mlflow-p26-dev-01234567-123456789012/path/artifacts", 0, 1),
+        ("None", 0, 1),
+        ("s3://fixture-team-bucket/artifacts", 1, 1),
+    ],
+)
+def test_quickstart_checks_live_team_bucket_and_name_history(
+    tmp_path, quickstart_preflight, team_uri, count, expected
+):
+    result = quickstart_preflight(team_uri=team_uri, count=count)
+
+    assert result.returncode == expected, result.stderr
+    assert (tmp_path / "mlflow-server" / "image-checked").exists() == (expected == 0)
+    if expected == 0:
         assert "/mlflow-p26-dev-01234567/" in result.stdout
