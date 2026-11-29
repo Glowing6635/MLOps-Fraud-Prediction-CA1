@@ -9,7 +9,10 @@ Errors: a missed fraud is a fraud order not selected; a false alarm is a selecte
 that is not fraud.
 """
 
+import json
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -109,15 +112,34 @@ def _slice_table(name, values, fraud, selected, caught) -> pd.DataFrame:
 
 
 def log_diagnostics(diagnostics: Diagnostics) -> None:
-    """Log the tables to the active MLflow run, as table artifacts under `diagnostics/`."""
-    import mlflow
+    """Log the tables to the active MLflow run, as table artifacts under `diagnostics/`.
 
-    mlflow.log_table(diagnostics.curve, "diagnostics/precision_recall_curve.json")
-    mlflow.log_table(
-        diagnostics.confusion, f"diagnostics/confusion_matrix_at_k{diagnostics.k}.json"
+    Each file has the content and path `mlflow.log_table` would give it, and the run gets
+    the same `mlflow.loggedTables` tag. They are uploaded together, since one
+    `log_table` call costs several round trips to the server and the team server is far
+    from some laptops (D27-01).
+    """
+    import mlflow
+    from mlflow.utils.mlflow_tags import MLFLOW_LOGGED_ARTIFACTS
+
+    tables = {
+        "diagnostics/precision_recall_curve.json": diagnostics.curve,
+        f"diagnostics/confusion_matrix_at_k{diagnostics.k}.json": diagnostics.confusion,
+        **{
+            f"diagnostics/errors_by_{name}.json": table
+            for name, table in diagnostics.slices.items()
+        },
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        for path, table in tables.items():
+            target = Path(folder, path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            table.to_json(target, orient="split", index=False, date_format="iso")
+        mlflow.log_artifacts(folder)
+    mlflow.set_tag(
+        MLFLOW_LOGGED_ARTIFACTS,
+        json.dumps([{"path": path, "type": "table"} for path in tables]),
     )
-    for name, table in diagnostics.slices.items():
-        mlflow.log_table(table, f"diagnostics/errors_by_{name}.json")
     mlflow.set_tag(
         "order_value_bands", ", ".join(ORDER_VALUE_BANDS) + " (lower bound included)"
     )

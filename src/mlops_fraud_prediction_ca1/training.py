@@ -505,16 +505,18 @@ def train(
                 "author": _git("config", "--default", "unknown", "user.name"),
             }
         )
-        # An undefined ratio (no order selected, or no fraud) is left out, not logged as 0.
-        mlflow.log_metrics(
-            {name: value for name, value in metrics.items() if value is not None}
-        )
         log_diagnostics(result.diagnostics)
+        # Log the metrics after the model: MLflow copies every metric already on the
+        # run to the logged model with one request each, which is slow on a distant server.
         mlflow.sklearn.log_model(
             result.model,
             name="model",
             skops_trusted_types=trusted,
             pip_requirements=reqs,
+        )
+        # An undefined ratio (no order selected, or no fraud) is left out, not logged as 0.
+        mlflow.log_metrics(
+            {name: value for name, value in metrics.items() if value is not None}
         )
     return run.info.run_id, result
 

@@ -26,6 +26,7 @@ import sys
 import time
 import uuid
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from urllib.parse import quote, urlsplit
 
@@ -132,9 +133,12 @@ def _run(
     with _stage("Clean and load"):
         before = _count_rows(engine)
         load_batch(engine, batch)
-    with _stage("Read training data"):
-        train_snapshot = read_training_snapshot(engine)
-        validation_rows = _labelled_orders(engine, "validation")
+    # The two reads are independent, and each waits mostly on the network.
+    with _stage("Read training data"), ThreadPoolExecutor(2) as pool:
+        training_read = pool.submit(read_training_snapshot, engine)
+        validation_read = pool.submit(_labelled_orders, engine, "validation")
+        train_snapshot = training_read.result()
+        validation_rows = validation_read.result()
     with _stage("Train and log"):
         champion_run_id, champion_model = _load_champion(settings)
         inputs = team_evaluation_inputs(
