@@ -27,7 +27,8 @@ def test_bad_arguments_stop_before_configuration(args, monkeypatch, capsys):
     assert "private" not in capsys.readouterr().err
 
 
-def test_preflight_order_and_output(monkeypatch, capsys):
+@pytest.mark.parametrize("invalid_csv", [True, False])
+def test_preflight_order_and_output(monkeypatch, capsys, invalid_csv):
     settings = load_settings(
         {
             "DB_HOST": "db.example",
@@ -50,15 +51,21 @@ def test_preflight_order_and_output(monkeypatch, capsys):
         assert re.fullmatch(r"ETL run ID: [0-9a-f]{32}", invocation)
         assert list(urls) == URLS
         assert timeout == 10
-        raise batch.BatchError("bad CSV")
+        if invalid_csv:
+            raise batch.BatchError("bad CSV")
+
+    def build_inputs():
+        assert not invalid_csv, "Invalid CSV must stop input construction"
+        raise ValueError("Pinned champion registration must be READY.")
 
     monkeypatch.setattr(batch, "read_batch", fetch)
-    monkeypatch.setattr(batch, "build_inputs", lambda: pytest.fail("read inputs"))
+    monkeypatch.setattr(batch, "build_inputs", build_inputs)
     monkeypatch.setattr(
         batch.config, "create_db_engine", lambda _: pytest.fail("opened database")
     )
     assert batch.main(URLS) == 1
-    assert capsys.readouterr().err == "Batch stopped: bad CSV\n"
+    error = "bad CSV" if invalid_csv else "Pinned champion registration must be READY."
+    assert capsys.readouterr().err == f"Batch stopped: {error}\n"
 
 
 def test_missing_configuration(monkeypatch, capsys):

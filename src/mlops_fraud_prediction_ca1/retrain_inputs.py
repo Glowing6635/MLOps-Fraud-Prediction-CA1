@@ -85,6 +85,11 @@ def build_inputs() -> EvaluationInputs:
     version = MlflowClient().get_model_version(model_name, model_version)
     if version.run_id != run_id:
         raise ValueError("Pinned champion version belongs to a different MLflow run.")
+    if getattr(version, "status", None) != "READY":
+        raise ValueError(
+            "Pinned champion registration must be READY. Ask the model custodian "
+            "to check the configured version before retrying."
+        )
     champion = mlflow.sklearn.load_model(f"models:/{model_name}/{model_version}")
     check_is_fitted(champion)
     return EvaluationInputs(models, engineers, validation, K, run_id, champion)

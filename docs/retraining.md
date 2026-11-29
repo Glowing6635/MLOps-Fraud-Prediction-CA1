@@ -28,7 +28,7 @@ commands use the configured MLflow experiment and the following environment or
 | `RETRAIN_VALIDATION_CSV` | Trusted, cleaned, labelled, validation-only CSV fixed for the comparison. Required columns are `order_date`, `country_code`, `order_id`, `customer_id`, `is_fraud`, `collect_type`, `payment_method`, `order_value`, and `num_items_ordered`. |
 | `RETRAIN_VALIDATION_SHA256` | SHA-256 of the approved CSV bytes, recorded when the export is frozen. The same file and row order must be supplied for repeats. |
 | `RETRAIN_CHAMPION_MODEL_NAME`, `RETRAIN_CHAMPION_MODEL_VERSION` | Trusted #15 registry name and exact numeric version, resolved during approval. |
-| `RETRAIN_CHAMPION_RUN_ID` | Exact MLflow source run ID for that version. The factory checks the version belongs to the specified run and loads the fitted artifact. |
+| `RETRAIN_CHAMPION_RUN_ID` | Exact MLflow source run ID for that version. The factory checks that the version belongs to the specified run and has registry status `READY` before loading and checking the fitted artifact. |
 
 Use an approved export matching the champion comparison cohort. The #20 reader
 with `purpose="validation"` can supply cleaned rows for an export where the
@@ -40,8 +40,13 @@ the parsed validation frame serialized as CSV, which can differ from the byte
 digest pinned for the original file.
 
 `run-batch` prints its targets and generates an `etl_run_id` before fetching
-the CSVs. The standalone command generates one unless given `--etl-run-id ID`.
-A pipeline caller can supply its own fresh ID to `run_evaluation_mode`.
+the CSVs. A missing or non-`READY` registry status stops the batch before
+artifact download or opening the rehearsal database. Ask the #15 model
+custodian to verify the pinned version before retrying.
+
+The standalone command generates an `etl_run_id` unless given
+`--etl-run-id ID`. A pipeline caller can supply its own fresh ID to
+`run_evaluation_mode`.
 Run names have the form `<model>-<batch_id>-<etl_run_id>`.
 
 The factory returns `EvaluationInputs` with the result of `load_roster()`,

@@ -464,6 +464,18 @@ Recorded 2026-11-26 for [per-batch retraining (#25)](https://github.com/Glowing6
   comparison, full #22 coverage, live integration, #27 stage and pipeline timing,
   and the release gates in D25-02 remain separate.
 
+## D25-04: Require a READY pinned champion before downloading
+
+- Recorded: 2026-11-29. Accountable engineer: SpiralSky. Affected PBI: #25
+  (AC4 and AC8).
+- Decision: require MLflow registry status `READY` for the exact numeric
+  champion version alongside the source run ID check. A matching run ID alone
+  identifies the source run even while registration is pending or has failed.
+- Impact: missing and non-`READY` statuses stop retraining before download.
+  In `run-batch`, this also prevents opening or writing to the rehearsal
+  database. The #15 model custodian owns approval and verification of champion
+  lineage. The readiness check does not confer that approval.
+
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.

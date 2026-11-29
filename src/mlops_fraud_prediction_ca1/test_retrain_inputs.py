@@ -2,6 +2,7 @@ import hashlib
 from types import SimpleNamespace
 
 import pytest
+from sklearn.dummy import DummyClassifier
 
 from . import retrain_inputs
 
@@ -59,7 +60,7 @@ def test_factory_rejects_invalid_validation_before_registry_lookup(
 def test_factory_rejects_champion_version_from_another_run(validation, monkeypatch):
     def get_model_version(name, version):
         assert (name, version) == ("fraud-candidate", "1")
-        return SimpleNamespace(run_id="f" * 32)
+        return SimpleNamespace(run_id="f" * 32, status="READY")
 
     monkeypatch.setattr(
         retrain_inputs,
@@ -68,3 +69,60 @@ def test_factory_rejects_champion_version_from_another_run(validation, monkeypat
     )
     with pytest.raises(ValueError, match="different MLflow run"):
         retrain_inputs.build_inputs()
+
+
+@pytest.mark.parametrize(
+    "registry_fields",
+    [
+        {},
+        {"status": None},
+        {"status": "PENDING_REGISTRATION"},
+        {"status": "FAILED_REGISTRATION"},
+        {"status": "unexpected private registry value"},
+    ],
+)
+def test_factory_rejects_non_ready_champion_before_download(
+    validation, monkeypatch, registry_fields
+):
+    version = SimpleNamespace(run_id=_RUN_ID, **registry_fields)
+    monkeypatch.setattr(
+        retrain_inputs,
+        "MlflowClient",
+        lambda: SimpleNamespace(get_model_version=lambda *_: version),
+    )
+    monkeypatch.setattr(
+        retrain_inputs.mlflow.sklearn,
+        "load_model",
+        lambda _: pytest.fail("Non-READY model must not be downloaded"),
+    )
+
+    with pytest.raises(ValueError) as exc:
+        retrain_inputs.build_inputs()
+    assert str(exc.value) == (
+        "Pinned champion registration must be READY. Ask the model custodian "
+        "to check the configured version before retrying."
+    )
+
+
+def test_factory_binds_ready_champion_by_numeric_version(validation, monkeypatch):
+    champion = DummyClassifier().fit([[0], [1]], [0, 1])
+    monkeypatch.setenv("RETRAIN_CHAMPION_MODEL_VERSION", "12")
+
+    def get_model_version(name, version):
+        assert (name, version) == ("fraud-candidate", "12")
+        return SimpleNamespace(run_id=_RUN_ID, status="READY")
+
+    def load_model(uri):
+        assert uri == "models:/fraud-candidate/12"
+        return champion
+
+    monkeypatch.setattr(
+        retrain_inputs,
+        "MlflowClient",
+        lambda: SimpleNamespace(get_model_version=get_model_version),
+    )
+    monkeypatch.setattr(retrain_inputs.mlflow.sklearn, "load_model", load_model)
+
+    inputs = retrain_inputs.build_inputs()
+    assert inputs.champion_run_id == _RUN_ID
+    assert inputs.champion_model is champion
