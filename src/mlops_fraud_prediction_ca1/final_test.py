@@ -157,6 +157,7 @@ def score_final_test(
             "freeze_commit": _git("log", "-1", "--format=%H", "--", str(freeze_path)),
         },
     ) as run:
+        _claim_only_attempt(client, run.info.run_id)
         test = clean_window(data_dir, "final_evaluation", config_path=config_path)
         inputs = window_inputs([*history, test], test)
         orders = inputs["orders"]
@@ -223,6 +224,36 @@ def score_final_test(
                 ),
             )
     return run.info.run_id, text
+
+
+def _claim_only_attempt(client: MlflowClient, run_id: str) -> None:
+    """Stop this run, before it reads a test row, if any other run is tagged `final_test`.
+
+    The earlier check runs before the data loads, so two commands started together
+    could both pass it. Each command creates its tagged run and then looks for others,
+    so when two overlap at least one sees the other, and at most one carries on. A
+    stopped run changes its tag, so it doesn't use up the attempt.
+    """
+    experiments = [
+        experiment.experiment_id
+        for experiment in client.search_experiments(view_type=ViewType.ALL)
+    ]
+    rivals = [
+        run.info.run_id
+        for run in client.search_runs(
+            experiments,
+            "tags.final_test = 'true'",
+            run_view_type=ViewType.ALL,
+        )
+        if run.info.run_id != run_id
+    ]
+    if rivals:
+        client.set_tag(run_id, "final_test", "duplicate_aborted")
+        raise RuntimeError(
+            f"Another final test run exists ({', '.join(rivals)}), so this one stopped"
+            " before reading any test row. Find out who else started the command,"
+            " then run it again from one place only."
+        )
 
 
 def _validate_export_path(export_scores: str | Path | None) -> Path | None:

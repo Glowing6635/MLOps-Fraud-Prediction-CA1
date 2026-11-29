@@ -85,6 +85,6 @@ The second review compared the champion, `fraud-candidate` `v5`, with the combin
 
 SpiralSky chose the combined candidate on 29 Nov 2026. Its logged model is registered as `fraud-candidate` `v7` with no alias, so `champion` is still `v5` and `challenger` is still `v6`. The champion alias moves only after both engineers agree the version, scoring mode and freeze commit for #23, as D22-04 records.
 
-The combined model was timed with the rest of the pipeline. The training list that `run-batch` retrains includes it (`team_evaluation_inputs` in `retrain.py`), so every rehearsal on 29 Nov trained and logged it, and those runs took between 2:16 and 3:05 in total ([failure log](failure-log.md)). The hotspot rehearsal is not done, so the timed check is not complete for the demo network.
+The combined model was timed with the rest of the pipeline. The training list that `run-batch` retrains includes it (`team_evaluation_inputs` in `retrain.py`), so the later rehearsals on 29 Nov trained and logged it, and those runs took between 2:16 and 3:05 in total ([failure log](failure-log.md)). The hotspot rehearsal is not done, so the timed check is not complete for the demo network.
 
-The review was made by messages and a read-only comparison, not in a recorded scrum meeting, so the meeting itself has no minutes.
+The review was made by messages and a read-only comparison, so this repository holds no minutes of a meeting.

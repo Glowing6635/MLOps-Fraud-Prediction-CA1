@@ -169,6 +169,38 @@ def test_the_model_and_rule_are_scored_once_per_store(store, monkeypatch):
     assert len(_final_runs()) == 1
 
 
+def test_a_run_started_at_the_same_time_stops_before_reading_test_rows(
+    store, monkeypatch
+):
+    claim = final_test._claim_only_attempt
+    rival = {}
+
+    def start_a_rival_then_claim(client, run_id):
+        experiment = client.get_run(run_id).info.experiment_id
+        rival["id"] = client.create_run(
+            experiment, tags={"final_test": "true"}
+        ).info.run_id
+        claim(client, run_id)
+
+    monkeypatch.setattr(final_test, "_claim_only_attempt", start_a_rival_then_claim)
+    reads = []
+    clean = final_test.clean_window
+    monkeypatch.setattr(
+        final_test,
+        "clean_window",
+        lambda data_dir, purpose, **kwargs: (
+            reads.append(purpose) or clean(data_dir, purpose, **kwargs)
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="Another final test run exists"):
+        _score(store)
+
+    assert "final_evaluation" not in reads
+    [only] = _final_runs()
+    assert only.info.run_id == rival["id"]
+
+
 def test_the_command_reports_a_refusal_without_a_traceback(files, monkeypatch):
     monkeypatch.setattr(
         final_test, "_git", lambda *args: " M x.py" if args[0] == "status" else "a"

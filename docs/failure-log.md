@@ -36,7 +36,8 @@ The first batch of the repeat on `5492d85` went over 180 s, so a run's total var
 
 Each rehearsal batch held 40 customers, 120 orders and 120 labels. The 140.9 s rehearsal loaded batch 2 and showed these row counts before and after: batches 6 to 7, customers 901,512 to 901,552, orders 950,489 to 950,609 and labels 950,472 to 950,592. It logged 2 MLflow runs under the experiment `rehearsal` and printed a link filtered to the ETL run, `tags.etl_run_id = '637c325611f840bc822737344e6a81c4'`. The `review-queue` run on batch 1 queued 120 orders with the `v5` champion.
 
-The decision log's two-rehearsal gate for 27 Nov was missed. The first runs inside the 3:00 total were on 29 Nov, from a laptop outside us-east-1, and none ran on the demo machine or the demo network. SpiralSky's own #28 flow has not been run in a rehearsal, so only Richard Go's flow is recorded here.
+The #29 issue asked for two full rehearsals by 27 Nov, and that date was missed. The first runs inside the 3:00 total were on 29 Nov, from a laptop outside us-east-1, and none ran on the demo machine or the demo network. SpiralSky's own #28 flow has not been run in a rehearsal, so only Richard Go's flow is recorded here.
+
 Each stage's time, from the start of the drill:
 
 | Date | RDS start-up wait | RDS answers | MLflow answers | Model check passes | Total |
