@@ -193,3 +193,56 @@ def test_the_command_scores_with_the_champion_and_logs_the_queue(
         "score",
     ]
     assert sorted(logged.order_id) == ["o1", "o2", "o3", "o4"]
+
+
+class ByHistory:
+    """Stand-in model expecting country_code, order_value, and D22-01 history columns."""
+
+    feature_names_in_ = np.array(
+        [
+            "order_value",
+            "n_prior_orders",
+            "n_prior_labelled_30d",
+            "n_prior_fraud_30d",
+            "country_code",
+        ],
+        dtype=object,
+    )
+
+    def predict_proba(self, features):
+        assert features.columns.tolist() == self.feature_names_in_.tolist()
+        score = (
+            features["n_prior_fraud_30d"].to_numpy(dtype=float) * 0.5
+            + features["order_value"].to_numpy(dtype=float) / 1000.0
+        )
+        score = np.clip(score, 0.0, 0.99)
+        return np.column_stack([1 - score, score])
+
+
+def test_write_queue_computes_delayed_customer_history(database, write_batch):
+    load_files(
+        database,
+        *write_batch(
+            "b0",
+            CUSTOMERS,
+            ["MY,p1,Delivery,Credit Card,25.0,1.0,0.0,2022-12-01"],
+            ["MY,p1,c1,1"],
+        ),
+    )
+    load_files(
+        database,
+        *write_batch(
+            "b1",
+            CUSTOMERS,
+            [
+                "MY,o1,Delivery,Credit Card,10.0,1.0,0.0,2023-02-15",
+                "MY,o2,Delivery,Credit Card,20.0,1.0,0.0,2023-02-16",
+            ],
+            ["MY,o1,c1,0", "MY,o2,c1,1"],
+        ),
+    )
+    queue = write_queue(database, "b1", ByHistory(), 7, k=2)
+    assert queue.written
+    # Both b1 orders have 1 matured prior fraud > 30 days old (p1 on 2022-12-01),
+    # giving scores 0.51 and 0.52.
+    assert queue.rows.score.tolist() == [pytest.approx(0.51), pytest.approx(0.52)]

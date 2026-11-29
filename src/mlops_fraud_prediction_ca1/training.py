@@ -498,16 +498,33 @@ def train(
     return run.info.run_id, result
 
 
-def score_labelled_rows(estimator, rows: pd.DataFrame, *, k: int) -> TopKReport:
+def score_labelled_rows(
+    estimator,
+    rows: pd.DataFrame,
+    *,
+    k: int,
+    history_rows: pd.DataFrame | None = None,
+) -> TopKReport:
     """Score labelled order rows with a fitted model and evaluate them at K and 2K.
 
     `rows` are as for `fit_and_score`'s `labelled_windows`, so a model fitted elsewhere,
     such as the champion, is scored on the same features as a harness run. A model
-    fitted with the country input (D22-03) also gets each row's `country_code`.
+    fitted with the country input (D22-03) or customer history (D22-01) receives those
+    columns in its expected order.
     """
     keys, features = _labelled_inputs(rows)
-    if "country_code" in getattr(estimator, "feature_names_in_", ()):
+    model_cols = list(getattr(estimator, "feature_names_in_", ()))
+    if any(col in model_cols for col in HISTORY_COLUMNS):
+        seen = (
+            keys
+            if history_rows is None
+            else pd.concat([_labelled_inputs(history_rows)[0], keys], ignore_index=True)
+        )
+        features = pd.concat([features, customer_history_features(keys, seen)], axis=1)
+    if "country_code" in model_cols:
         features = _with_country(keys, features)
+    if model_cols:
+        features = features[model_cols]
     return evaluate_top_k(keys, estimator.predict_proba(features)[:, 1], k)
 
 
@@ -731,6 +748,64 @@ def compare_country(
     return parent.info.run_id, children
 
 
+def compare_combined(
+    estimator,
+    data_dir: str | Path,
+    *,
+    k: int,
+    seed: int,
+    tags: dict[str, str],
+    recency_half_life_days: float = RECENCY_HALF_LIFE_DAYS,
+) -> tuple[str, tuple[str, FitResult], tuple[str, FitResult]]:
+    """Train country+recency (D22-03), then combined with delayed history (D22-01+D22-03)."""
+    _use_experiment()
+    _validate_half_life(recency_half_life_days)
+    model = estimator[-1] if hasattr(estimator, "steps") else estimator
+    with mlflow.start_run(
+        run_name=f"{type(model).__name__}: v2 combined country, recency and history",
+        tags={**tags, **_provenance_tags()},
+    ) as parent:
+        base, combined = (
+            train(
+                clone(estimator),
+                data_dir,
+                k=k,
+                seed=seed,
+                history=history,
+                country_input=True,
+                recency_half_life_days=recency_half_life_days,
+                tags={**tags, "mlflow.runName": label, "champion_eligible": "True"},
+            )
+            for history, label in (
+                (False, f"v2 country + {recency_half_life_days:g}d recency"),
+                (
+                    True,
+                    f"v2 combined country + {recency_half_life_days:g}d recency + 30d history",
+                ),
+            )
+        )
+        before, after = base[1].report, combined[1].report
+        caught = after.at_k.fraud_caught - before.at_k.fraud_caught
+        precision = after.average_precision - before.average_precision
+        mlflow.log_metrics(
+            {
+                "fraud_caught_at_k_difference": caught,
+                "average_precision_difference": precision,
+            }
+        )
+        mlflow.set_tag(
+            "mlflow.note.content",
+            "Joint v2 update (D22-01 + D22-03): add "
+            f"{', '.join(HISTORY_COLUMNS)} (30-day delayed labels) to country_code and"
+            f" {recency_half_life_days:g}-day training recency weighting."
+            f" Validation, K = {k}: fraud caught {before.at_k.fraud_caught} ->"
+            f" {after.at_k.fraud_caught} ({caught:+d}); average precision"
+            f" {before.average_precision:.4f} -> {after.average_precision:.4f}"
+            f" ({precision:+.4f}).",
+        )
+    return parent.info.run_id, base, combined
+
+
 def rerun(run_id: str, data_dir: str | Path) -> dict:
     """Re-run a logged run and check it reproduces.
 
@@ -889,6 +964,17 @@ def main() -> None:
         action="store_true",
         help="Compare v1 against country_code alone with uniform training weights.",
     )
+    combined_parser = commands.add_parser(
+        "boosted-trees-combined",
+        help="Log boosted trees with country+recency, then combined with 30-day history.",
+    )
+    combined_parser.add_argument(
+        "--recency-half-life",
+        type=float,
+        default=RECENCY_HALF_LIFE_DAYS,
+        help="Half-life in days for training-only exponential recency weights"
+        " (default: %(default)g, D22-03).",
+    )
     comparison = commands.add_parser(
         "compare-feature-groups",
         help="Train and compare the baseline on each order feature group.",
@@ -927,6 +1013,7 @@ def main() -> None:
         comparison,
         history_parser,
         country_parser,
+        combined_parser,
         *candidate_parsers,
     ):
         command.add_argument(
@@ -949,6 +1036,7 @@ def main() -> None:
         comparison,
         history_parser,
         country_parser,
+        combined_parser,
         *candidate_parsers,
         again,
     ):
@@ -1014,6 +1102,23 @@ def main() -> None:
             recency_half_life_days=half_life,
         )
         for label, run_id, result in children:
+            print(f"{label}:\n{format_report(result.report)}")
+            print(f"Logged run {run_id}.")
+        print(f"Logged parent run {parent_id}. Re-run a child run, not the parent.")
+    elif args.command == "boosted-trees-combined":
+        parent_id, *children = compare_combined(
+            boosted_trees_model(class_weight=args.weighting),
+            args.data_dir,
+            k=args.k,
+            seed=args.seed,
+            tags={"k_status": f"D5-01: product owner assumption, K = {K}"}
+            if args.k == K
+            else {},
+            recency_half_life_days=args.recency_half_life,
+        )
+        for label, (run_id, result) in zip(
+            ("country_recency", "combined"), children, strict=True
+        ):
             print(f"{label}:\n{format_report(result.report)}")
             print(f"Logged run {run_id}.")
         print(f"Logged parent run {parent_id}. Re-run a child run, not the parent.")

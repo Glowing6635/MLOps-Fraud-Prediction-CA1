@@ -17,6 +17,7 @@ used up, even if it fails. A second attempt stops before reading anything.
 
 import argparse
 import hashlib
+import math
 import sys
 import tomllib
 from pathlib import Path
@@ -31,6 +32,10 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from sklearn.base import clone
 
+from mlops_fraud_prediction_ca1.customer_history import (
+    HISTORY_COLUMNS,
+    customer_history_features,
+)
 from mlops_fraud_prediction_ca1.loyalty import LOYAL_MIN_PRIOR_ORDERS
 from mlops_fraud_prediction_ca1.rule_comparison import compare, format_comparison
 from mlops_fraud_prediction_ca1.rule_report import (
@@ -118,14 +123,15 @@ def score_final_test(
         clean_window(data_dir, purpose, config_path=config_path)
         for purpose in ("train", "validation")
     ]
+    prior_rows = pd.concat(map(labelled_orders, history), ignore_index=True)
     # Stops on a missing or forbidden model column before any test row is read.
-    _features(labelled_orders(history[1]), columns)
+    _features(labelled_orders(history[1]), columns, history_rows=prior_rows)
     refit_orders = None
     refit_half_life = None
     if settings["mode"] == "refit":
         # clone keeps every hyperparameter, random_state (the training seed) included.
         model = clone(model)
-        rows = pd.concat(map(labelled_orders, history), ignore_index=True)
+        rows = prior_rows
         refit_half_life = _refit_half_life(client, version)
         sample_weight = (
             _recency_weights(rows["order_date"], refit_half_life)
@@ -133,7 +139,7 @@ def score_final_test(
             else None
         )
         model.fit(
-            _features(rows, columns),
+            _features(rows, columns, history_rows=rows),
             rows["is_fraud"],
             **_fit_kwargs(model, sample_weight),
         )
@@ -154,7 +160,10 @@ def score_final_test(
         test = clean_window(data_dir, "final_evaluation", config_path=config_path)
         inputs = window_inputs([*history, test], test)
         orders = inputs["orders"]
-        scores = model.predict_proba(_features(orders, columns))[:, 1]
+        all_history = pd.concat([prior_rows, labelled_orders(test)], ignore_index=True)
+        scores = model.predict_proba(
+            _features(orders, columns, history_rows=all_history)
+        )[:, 1]
         report = evaluate_top_k(orders, scores, settings["k"])
         result = compare(
             orders,
@@ -289,11 +298,15 @@ def _frozen_settings(path: Path) -> dict:
     """The committed settings, checked against the code and the git tree."""
     settings = tomllib.loads(path.read_text(encoding="utf-8"))
     if set(settings) != set(_SETTINGS) or not all(
-        isinstance(settings[name], kind) for name, kind in _SETTINGS.items()
+        isinstance(settings[name], kind)
+        and (kind is not int or not isinstance(settings[name], bool))
+        for name, kind in _SETTINGS.items()
     ):
         raise ValueError(
             f"{path} needs exactly these settings: {', '.join(_SETTINGS)}."
         )
+    if not math.isfinite(settings["threshold_x"]) or settings["threshold_x"] < 0:
+        raise ValueError("threshold_x must be a finite number >= 0.")
     if settings["mode"] not in _MODES:
         raise ValueError(f"mode is {settings['mode']!r}; use one of {_MODES}.")
     if (settings["k"], settings["loyal_min_prior_orders"]) != (
@@ -315,12 +328,26 @@ def _frozen_settings(path: Path) -> dict:
     return settings
 
 
-def _features(orders: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+def _features(
+    orders: pd.DataFrame,
+    columns: list[str],
+    *,
+    history_rows: pd.DataFrame | None = None,
+) -> pd.DataFrame:
     """The columns the model was trained on, as the training harness gives them."""
-    missing = [name for name in columns if name not in orders.columns]
+    enriched = orders
+    if any(name in HISTORY_COLUMNS for name in columns):
+        if history_rows is None:
+            raise ValueError(
+                "history_rows is required to score a model using customer history."
+            )
+        enriched = pd.concat(
+            [orders, customer_history_features(orders, history_rows)], axis=1
+        )
+    missing = [name for name in columns if name not in enriched.columns]
     if missing:
         raise ValueError(f"The test rows lack the model's columns: {missing}.")
-    features = orders[columns]
+    features = enriched[columns]
     check_feature_columns(features)
     return _model_inputs(features)
 

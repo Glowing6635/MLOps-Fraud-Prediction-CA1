@@ -325,9 +325,47 @@ def test_country_and_recency_spec_forward_through_retrain(inputs, tracker, monke
     }
     v2_run = runs["boosted-trees-v2-b2-etl-country"]
     base_run = runs["baseline-logistic-b2-etl-country"]
+    assert v2_run.data.params["history_features"] == "True"
     assert v2_run.data.params["country_input"] == "True"
     assert float(v2_run.data.params["recency_half_life_days"]) == 14.0
+    assert base_run.data.params["history_features"] == "False"
     assert base_run.data.params["country_input"] == "False"
     assert base_run.data.params["recency_half_life_days"] == "None"
     assert v2_run.data.tags["champion_eligible"] == "False"
     assert base_run.data.tags["champion_eligible"] == "False"
+
+
+def test_combined_champion_receives_history_rows_during_retrain(inputs, tracker):
+    rows, counts = _snapshot()
+    rows = rows.assign(
+        country_code=["MY", "PK", "MY", "BD"],
+        order_date=["2023-01-01", "2023-01-15", "2023-02-01", "2023-02-15"],
+        is_fraud=[0, 1, 0, 1],
+    )
+    validation = inputs.validation_rows.assign(country_code=["MY", "PK", "BD", "MY"])
+    fitted = training.fit_and_score(
+        retrain.boosted_trees_model(),
+        k=1,
+        seed=0,
+        labelled_windows=(rows, validation),
+        history=True,
+        country_input=True,
+        recency_half_life_days=14.0,
+    ).model
+    manifest = retrain.team_evaluation_inputs(
+        validation,
+        champion_run_id="champ-v7",
+        champion_model=fitted,
+        k=1,
+    )
+    report = retrain.retrain(
+        manifest,
+        batch_id="b3",
+        etl_run_id="etl-combined",
+        read_rows=lambda: (rows, counts),
+        train_candidate=training.train,
+        score_rows=training.score_labelled_rows,
+        log=lambda _: None,
+    )
+    assert report.exit_code == 0
+    assert report.results["boosted-trees-v2"]["fraud_caught_at_k"] >= 0

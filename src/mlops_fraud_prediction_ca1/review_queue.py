@@ -35,6 +35,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from .config import SettingError, create_db_engine, load_settings
+from .customer_history import HISTORY_COLUMNS, customer_history_features
 from .splitting import sql_date_predicate
 from .top_k import K, select_top_k
 from .training import order_features
@@ -54,6 +55,19 @@ LEFT JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_i
 WHERE o.batch_id = %s AND {predicate}
 ORDER BY o.order_date, o.country_code, o.order_id
 """
+_CUSTOMER_HISTORY = """
+SELECT o.order_date, o.country_code, l.customer_id, l.is_fraud
+FROM orders o
+JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
+JOIN (
+    SELECT DISTINCT l2.customer_id
+    FROM orders o2
+    JOIN labels l2 ON l2.country_code = o2.country_code AND l2.order_id = o2.order_id
+    WHERE o2.batch_id = %s AND l2.customer_id IS NOT NULL
+) bc ON bc.customer_id = l.customer_id
+WHERE l.is_fraud IN (0, 1) AND {predicate}
+"""
+_HISTORY_SET = set(HISTORY_COLUMNS)
 _STORED = """
 SELECT q.order_date, q.country_code, q.order_id, l.customer_id, q.score
 FROM review_queue q
@@ -117,8 +131,13 @@ def write_queue(
             f"Model version {model_version} doesn't name its input columns as plain"
             " column names, so the orders columns to score it on are unknown."
         )
+    needs_history = any(name in _HISTORY_SET for name in inputs)
     predicate, parameters = sql_date_predicate(purpose="analysis")
-    features = "".join(f", o.`{name}`" for name in inputs if name not in _ORDER_KEYS)
+    features = "".join(
+        f", o.`{name}`"
+        for name in inputs
+        if name not in _ORDER_KEYS and name not in _HISTORY_SET
+    )
     query = _ORDERS.format(features=features, predicate=predicate)
     with engine.begin() as connection:
         in_batch = connection.exec_driver_sql(
@@ -137,6 +156,21 @@ def write_queue(
                 " holdout setting withholds orders in the locked test window, before"
                 " the training data starts, or without a date."
             )
+        if needs_history:
+            hist_query = _CUSTOMER_HISTORY.format(predicate=predicate)
+            hist_result = connection.exec_driver_sql(
+                hist_query, (batch_id, *parameters)
+            )
+            history_df = pd.DataFrame(
+                hist_result.fetchall(), columns=list(hist_result.keys())
+            )
+            if history_df.empty:
+                history_df = pd.DataFrame(
+                    columns=["order_date", "country_code", "customer_id", "is_fraud"]
+                )
+            computed = customer_history_features(rows, history_df)
+            for col in HISTORY_COLUMNS:
+                rows[col] = computed[col]
         rows["score"] = model.predict_proba(order_features(rows, inputs))[:, 1]
         queue = rows[select_top_k(rows, rows["score"].to_numpy(), k)]
         stored = connection.exec_driver_sql(

@@ -841,6 +841,44 @@ def test_boosted_trees_v2_command_logs_two_runs(
     assert out.count("Logged run") == 2 and "Logged parent run" in out
 
 
+def test_combined_command_logs_ablation_reruns_and_scores(
+    data_dir, tmp_path, monkeypatch, capsys
+):
+    orders, labels = _move_even_orders_to_thailand(data_dir, {}, {"is_fraud": 1})
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path / 'mlflow.db'}")
+    monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "harness-test")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["train", "boosted-trees-combined", "--data-dir", str(data_dir), "--k", "5"],
+    )
+    main()
+    out = capsys.readouterr().out
+    base_id, combined_id = re.findall(r"Logged run (\w+)\.", out)
+    (parent_id,) = re.findall(r"Logged parent run (\w+)\.", out)
+    base_run, combined_run = mlflow.get_run(base_id), mlflow.get_run(combined_id)
+    assert base_run.data.params["history_features"] == "False"
+    assert combined_run.data.params["history_features"] == "True"
+    assert combined_run.data.params["country_input"] == "True"
+    assert float(combined_run.data.params["recency_half_life_days"]) == 14.0
+    assert combined_run.data.tags["champion_eligible"] == "True"
+    note = mlflow.get_run(parent_id).data.tags["mlflow.note.content"]
+    assert "D22-01 + D22-03" in note
+    again = rerun(combined_id, data_dir)
+    assert again["reproduced"]
+    joined = orders.merge(labels, on=["country_code", "order_id"])
+    train_rows = joined.loc[joined.order_id.str.startswith("train")]
+    validation = joined.loc[joined.order_id.str.startswith("validation")]
+    model = mlflow.sklearn.load_model(f"runs:/{combined_id}/model")
+    scored = training.score_labelled_rows(
+        model, validation, k=5, history_rows=train_rows
+    )
+    assert scored.at_k.fraud_caught == int(
+        combined_run.data.metrics["fraud_caught_at_k"]
+    )
+
+
 def test_packaged_pipeline_replay_uses_an_isolated_registry(data_dir, monkeypatch):
     # Keep optional MLflow agent diagnostics out of the CLI stderr assertion.
     monkeypatch.setenv("MLFLOW_DISABLE_AGENT_HINT", "1")

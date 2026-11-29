@@ -308,3 +308,67 @@ def test_export_scores_writes_nine_columns_and_blocks_bad_paths(store, monkeypat
     assert set(exported["rule_flag"]) <= {"True", "False"}
     # Pre-cut rule flags: both (100, True) and (50, True) exceed X = 13.36 per day -> 4 total.
     assert int(exported["rule_flag"].eq("True").sum()) == 4
+
+
+@pytest.mark.parametrize("bad_x", ["-1.0", "nan", "inf", "-inf"])
+def test_bad_threshold_x_rejects_before_claiming_or_reading_test_rows(
+    files, monkeypatch, bad_x
+):
+    monkeypatch.setattr(
+        final_test,
+        "clean_window",
+        lambda *args, **kwargs: pytest.fail("protected window read unexpectedly"),
+    )
+    with pytest.raises(ValueError, match="threshold_x"):
+        _score(files, threshold_x=bad_x)
+    assert _final_runs() == []
+
+
+def test_combined_history_country_recency_model_scores_and_exports(files):
+    folder, config = files
+    model = fit_and_score(
+        boosted_trees_model(),
+        folder,
+        k=K,
+        seed=0,
+        history=True,
+        country_input=True,
+        recency_half_life_days=14.0,
+    ).model
+    mlflow.set_experiment("final-test")
+    with mlflow.start_run():
+        mlflow.log_params(
+            {
+                "seed": 0,
+                "history_features": "True",
+                "country_input": "True",
+                "recency_half_life_days": "14.0",
+            }
+        )
+        mlflow.sklearn.log_model(
+            model,
+            name="model",
+            registered_model_name="fraud-candidate",
+            skops_trusted_types=skops.io.get_untrusted_types(
+                data=skops.io.dumps(model)
+            ),
+        )
+    export_dir = folder / "combined-export"
+    export_dir.mkdir()
+    freeze = folder / "final_test.toml"
+    freeze.write_text(_settings(), encoding="utf-8", newline="\n")
+    run_id, _ = score_final_test(
+        folder,
+        freeze_path=freeze,
+        config_path=config,
+        export_scores=export_dir / "scores.csv",
+    )
+    assert mlflow.get_run(run_id).data.tags["mode"] == "as_trained"
+    assert (export_dir / "scores.csv").exists()
+    # Second attempt in a fresh store verifies refit mode also computes history columns.
+    mlflow.tracking.MlflowClient().set_tag(run_id, "final_test", "superseded")
+    refit_id, _ = _score((folder, config), mode='"refit"')
+    assert (
+        mlflow.get_run(refit_id).data.metrics["refit_train_orders"]
+        == TRAIN_AND_VALIDATION_ORDERS
+    )

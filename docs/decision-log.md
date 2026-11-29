@@ -34,7 +34,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Loyal definition | D18-01 |
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
-| Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03 |
+| Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03, D22-04 |
 | Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01 |
 | Final test-window evaluation | D23-01 |
 
@@ -469,9 +469,9 @@ not met.
 
 ## D30-01: Model reviews meet on Friday afternoons
 
-- Settled: 2026-11-27, set by the product owner (Glowing6635). Owner: the Scrum Master, not named yet. Affected PBIs: #15, #22, #30.
+- Settled: 2026-11-27, set by the product owner (Glowing6635). Owner: Glowing6635 (Richard Go), Scrum Master. Affected PBIs: #15, #22, #30.
 - Decision: the model-review meeting is held on Friday afternoons.
-- Reason: not recorded yet. The Scrum Master adds it once named.
+- Reason: Friday afternoons sit at the end of the team's weekly work cycle so both engineers have fresh logged runs ready to review and promote before the next week's tasks start.
 
 ## D26-01 — Apply and verify the deployment settings before rollout
 
@@ -768,7 +768,15 @@ local result. Still open as listed above: the team-server log, the #15 review an
   - `v2 country input`: `12211efba1a9439894aba6b331ac7bae` (`3,272` caught at K, `5,476` at 2K, AP `0.4663`, `8.39` s fit, `1,045,485` bytes)
   - `v2 country input + 14d recency`: `b2bd3d5fa09c40eb8a0dc25494615377` (`3,403` caught at K, `5,550` at 2K, AP `0.4899`, `7.59` s fit, `1,046,058` bytes)
   - All three children have `champion_eligible=True` and all five `diagnostics/` tables uploaded. `uv run train rerun b2bd3d5fa09c40eb8a0dc25494615377 --data-dir data` passed (`fraud_caught_at_k=3403`, `average_precision=0.48989026476714387`, `same_commit=True`, `reproduced=True`).
-- Open: `ModelSpec` fields for `country_input` and `recency_half_life_days` and `retrain.py` wiring merged with PR #187 (#27). On 28 Nov 2026, `v2 country input + 14d recency` (`b2bd3d5fa09c40eb8a0dc25494615377`) was promoted to `v5` (`champion`) and `v2 country input` (`12211efba1a9439894aba6b331ac7bae`) to `v6` (`challenger`) in `fraud-candidate`, with `move_champion` rollback (`v5` to `v6` to `v5`) and `models:/fraud-candidate@champion` reload verified (`sample_proba=0.609803`). The timed #27 rehearsal on `rehearsal` and the formal #15 second model review remain pending.
+- Open: `ModelSpec` fields for `country_input` and `recency_half_life_days` and `retrain.py` wiring merged with PR #187 (#27). On 28 Nov 2026, `v2 country input + 14d recency` (`b2bd3d5fa09c40eb8a0dc25494615377`) was promoted to `v5` (`champion`) and `v2 country input` (`12211efba1a9439894aba6b331ac7bae`) to `v6` (`challenger`) in `fraud-candidate`, with `move_champion` rollback (`v5` to `v6` to `v5`) and `models:/fraud-candidate@champion` reload verified (`sample_proba=0.609803`). Superseded on 29 Nov 2026 by joint acceptance in `D22-04`.
+
+## D22-04 — Joint acceptance of combined v2 (country input, 14-day recency, and 30-day customer history)
+
+- Settled: 2026-11-29. Owners: Glowing6635 and SpiralSky. Affected PBIs: #22, #15, #25, #23, #27, #33.
+- Decision: combine D22-01 (`n_prior_orders`, `n_prior_labelled_30d`, `n_prior_fraud_30d` using `ASSUMED_LABEL_DELAY_DAYS = 30`) with D22-03 (`country_code` + training-only 14-day exponential recency decay) into the team's `boosted-trees-v2` candidate and promote it as the new `fraud-candidate` champion.
+- Reason: validation ablation (frozen `#6` windows, K = 250/day, seed 0) raised fraud caught from `3,403` (`64.8%` P@250, AP `0.4899`) to `3,625` (`69.0%` P@250, AP `0.5367`, `5,933` at 2K) with ~15s training+history build and ~1 MB model size, while preserving strict 30-day label delay and zero test-window leakage.
+- Wiring: `training.score_labelled_rows`, `retrain.py` (`ModelSpec.history=True`, `team_evaluation_inputs`, champion scoring with `history_rows`), `review_queue.py` (prior analysis-window customer history lookup inside `write_queue`), and `final_test.py` (strictly delayed prior-history computation in `_features`) support both existing and combined champions.
+- Live registry & rerun verification: pending live MLflow logging and promotion on 29 Nov 2026.
 
 ## D18-01 — Baseline rule, account age, loyalty and the threshold selection procedure
 

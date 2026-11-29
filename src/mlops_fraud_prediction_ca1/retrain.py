@@ -11,6 +11,7 @@ from importlib import import_module
 import pandas as pd
 
 from .champion import SIZE_NOTE_BYTES
+from .customer_history import HISTORY_COLUMNS
 from .models import baseline_model, boosted_trees_model
 from .rds_reads import read_training_snapshot
 from .splitting import split_orders
@@ -26,6 +27,7 @@ class ModelSpec:
     owner: str
     build: Callable[[], object]
     params: Mapping[str, object] = field(default_factory=dict)
+    history: bool = False
     country_input: bool = False
     recency_half_life_days: float | None = None
 
@@ -38,13 +40,14 @@ def team_evaluation_inputs(
     k: int = K,
     seed: int | None = 0,
 ) -> "EvaluationInputs":
-    """Build the team candidate manifest: Glowing6635 v2 boosted trees and SpiralSky baseline."""
+    """Build the team candidate manifest: Glowing6635 combined v2 boosted trees and SpiralSky baseline."""
     return EvaluationInputs(
         models=(
             ModelSpec(
                 "boosted-trees-v2",
                 "Glowing6635",
                 boosted_trees_model,
+                history=True,
                 country_input=True,
                 recency_half_life_days=14.0,
             ),
@@ -136,7 +139,13 @@ def retrain(
     validation_hash = hashlib.sha256(
         validation.to_csv(index=False).encode()
     ).hexdigest()
-    champion = score_rows(inputs.champion_model, validation, k=inputs.k)
+    champion_features = set(getattr(inputs.champion_model, "feature_names_in_", ()))
+    if champion_features & set(HISTORY_COLUMNS):
+        champion = score_rows(
+            inputs.champion_model, validation, k=inputs.k, history_rows=train_rows
+        )
+    else:
+        champion = score_rows(inputs.champion_model, validation, k=inputs.k)
     champion_caught = champion.at_k.fraud_caught
     champion_ap = champion.average_precision
     if champion_ap is None:
@@ -160,6 +169,8 @@ def retrain(
         try:
             estimator = spec.build().set_params(**spec.params)
             extra_train_kwargs = {}
+            if spec.history:
+                extra_train_kwargs["history"] = True
             if spec.country_input:
                 extra_train_kwargs["country_input"] = True
             if spec.recency_half_life_days is not None:
