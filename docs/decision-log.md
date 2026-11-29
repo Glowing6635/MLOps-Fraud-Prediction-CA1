@@ -776,7 +776,13 @@ local result. Still open as listed above: the team-server log, the #15 review an
 - Decision: prepare and evaluate the combined candidate pairing D22-01 (`n_prior_orders`, `n_prior_labelled_30d`, `n_prior_fraud_30d` using `ASSUMED_LABEL_DELAY_DAYS = 30`) with D22-03 (`country_code` + training-only 14-day exponential recency decay) for `#22` review and `#27` rehearsal, while keeping `fraud-candidate` `v5` untouched as `champion` and `config/final_test.toml` locked at `v5` until both engineers confirm the champion, scoring mode, and freeze commit.
 - Reason: validation ablation (frozen `#6` windows, K = 250/day, seed 0) raised fraud caught from `3,403` (`64.8%` P@250, AP `0.4899`) to `3,625` (`69.0%` P@250, AP `0.5367`, `5,933` at 2K) with ~15s training+history build and ~1 MB model size, while preserving strict 30-day label delay and zero test-window leakage.
 - Wiring: `training.score_labelled_rows`, `retrain.py` (`ModelSpec.history=True`, `team_evaluation_inputs`, champion scoring with `history_rows`), `review_queue.py` (prior analysis-window customer history lookup inside `write_queue`), and `final_test.py` (strictly delayed prior-history computation in `_features`) produce identical history counts on the same sample orders.
-- Live review & rerun verification: pending live MLflow logging and read-only `champion-pick` check on 29 Nov 2026.
+- Live review & rerun verification (29 Nov 2026, clean commit `aeb5f6c31f90650c1f460f8e36a507da696e8893`, `git_dirty=False`, team MLflow `fraud-prediction` experiment):
+  - Parent run: `e9ad83378d174999a9b132fa2a44c7f6` (`HistGradientBoostingClassifier: v2 combined country, recency and history`)
+  - Baseline child (`v2 country + 14d recency`): `88a2a587ffe34d5980c739f6d10f57a9` (`3,403` caught at K, `5,550` at 2K, AP `0.4899`)
+  - Combined child (`v2 combined country + 14d recency + 30d history`): `319d13f11eb246e5b5ff625589d356fd` (`3,625` caught at K, `5,933` at 2K, AP `0.5367`, `1,055,608` harness bytes, `1,055,770` artifact bytes, `models:/m-0fd928a247ea4369a3feb9d16215bbcd`)
+  - `uv run train rerun 319d13f11eb246e5b5ff625589d356fd --data-dir data`: passed (`fraud_caught_at_k=3625`, `average_precision=0.536712310436131`, `same_commit=True`, `reproduced=True`).
+  - Read-only `uv run champion-pick --k 250` Comparison ID: `b41f2824370818b2b5316674c8994ddeddfd6d79c659f230d11bc4e4c63586a9` (ranked `#1`; `fraud-candidate@champion` kept untouched at `v5` with `v6` as `@challenger` pending joint review).
+  - Three-way scoring parity verified across `training.score_labelled_rows`, `final_test._features`, and `review_queue` both in `test_customer_history.py` and across 5 live validation orders (`order_date = 2023-04-09`, non-zero 30-day counts matching identically).
 
 ## D18-01 — Baseline rule, account age, loyalty and the threshold selection procedure
 

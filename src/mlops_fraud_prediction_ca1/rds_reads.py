@@ -44,6 +44,16 @@ LEFT JOIN customers c ON c.customer_id = l.customer_id AND c.batch_id = (
 WHERE {predicate}
 ORDER BY o.order_date, o.country_code, o.order_id
 """
+_ORDER_ONLY_QUERY = """
+SELECT
+    o.country_code, o.order_id, o.batch_id, o.collect_type, o.payment_method,
+    o.order_value, o.num_items_ordered, o.order_date,
+    l.customer_id, l.is_fraud
+FROM orders o
+JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
+WHERE {predicate}
+ORDER BY o.order_date, o.country_code, o.order_id
+"""
 
 
 def read_labelled_orders(
@@ -51,31 +61,46 @@ def read_labelled_orders(
     *,
     purpose: str = "analysis",
     config_path: str | Path | None = None,
+    include_customers: bool = True,
 ) -> pd.DataFrame:
     """Labelled orders allowed for `purpose`, with the customer values known at their batch.
 
     `purpose` and `config_path` mean what they mean in `splitting.split_orders`:
     "train", "validation" or "analysis", and "final_evaluation" only when the
-    configuration enables it.
+    configuration enables it. Set `include_customers=False` for non-exploratory
+    training/retraining to skip the per-row customer snapshot subquery.
     """
     predicate, parameters = sql_date_predicate(purpose=purpose, config_path=config_path)
     with engine.connect() as connection:
-        return _read(connection, predicate, parameters)
+        return _read(
+            connection, predicate, parameters, include_customers=include_customers
+        )
 
 
-def _read(connection: Connection, predicate: str, parameters: tuple) -> pd.DataFrame:
-    result = connection.exec_driver_sql(_QUERY.format(predicate=predicate), parameters)
+def _read(
+    connection: Connection,
+    predicate: str,
+    parameters: tuple,
+    *,
+    include_customers: bool = True,
+) -> pd.DataFrame:
+    sql = _QUERY if include_customers else _ORDER_ONLY_QUERY
+    result = connection.exec_driver_sql(sql.format(predicate=predicate), parameters)
     return pd.DataFrame(result.fetchall(), columns=list(result.keys()))
 
 
-def read_training_snapshot(engine: Engine) -> tuple[pd.DataFrame, dict[str, int]]:
+def read_training_snapshot(
+    engine: Engine, *, include_customers: bool = False
+) -> tuple[pd.DataFrame, dict[str, int]]:
     """Read training rows and aggregate date exclusions from one MySQL snapshot."""
     predicate, parameters = sql_date_predicate(purpose="train")
     validation_start = load_policy().validation_start.isoformat()
     with engine.connect() as conn:
         conn.execution_options(isolation_level="REPEATABLE READ")
         with conn.begin():
-            rows = _read(conn, predicate, parameters)
+            rows = _read(
+                conn, predicate, parameters, include_customers=include_customers
+            )
             excluded, late = conn.exec_driver_sql(
                 f"""
                 SELECT COUNT(*), COUNT(CASE WHEN o.order_date >= %s THEN 1 END)

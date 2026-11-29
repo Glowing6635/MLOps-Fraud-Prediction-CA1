@@ -198,7 +198,7 @@ def test_run_batch_wires_retrain_offline_and_isolates_candidate_failures(
         lambda engine: (train_rows, {"excluded_date_rows": 0, "excluded_late_rows": 0}),
     )
     monkeypatch.setattr(
-        batch, "read_labelled_orders", lambda engine, *, purpose: val_rows
+        batch, "read_labelled_orders", lambda engine, *, purpose, **kwargs: val_rows
     )
     counts_seq = iter(
         [

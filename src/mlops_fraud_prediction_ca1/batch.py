@@ -207,7 +207,7 @@ def _load_champion(settings: Settings) -> tuple[str, object]:
 
 
 def _labelled_orders(engine: Engine, purpose: str) -> pd.DataFrame:
-    rows = read_labelled_orders(engine, purpose=purpose)
+    rows = read_labelled_orders(engine, purpose=purpose, include_customers=False)
     # The harness needs a 0 or 1 label; None means the source label was neither.
     return rows[rows["is_fraud"].notna()]
 

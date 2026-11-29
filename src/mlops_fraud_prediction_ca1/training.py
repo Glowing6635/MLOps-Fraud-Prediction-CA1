@@ -29,6 +29,7 @@ with it; moving them out needs those helpers made public, a refactor of its own.
 """
 
 import argparse
+import functools
 import hashlib
 import os
 import subprocess
@@ -366,6 +367,18 @@ def fit_and_score(
     )
 
 
+@functools.lru_cache(maxsize=1)
+def _model_pip_requirements() -> list[str]:
+    """Cached package requirements so repeated `log_model` calls avoid `uv export`."""
+    reqs = [
+        *mlflow.sklearn.get_default_pip_requirements(),
+        f"skops=={skops.__version__}",
+        f"pandas=={pd.__version__}",
+        f"numpy=={np.__version__}",
+    ]
+    return list(dict.fromkeys(reqs))
+
+
 def train(
     estimator,
     data_dir: str | Path | None = None,
@@ -438,12 +451,17 @@ def train(
             metrics[f"{name}_{suffix}"] = getattr(at, name)
         metrics[f"precision_{suffix}"] = at.precision
         metrics[f"recall_{suffix}"] = at.recall
+
     # MLflow saves with skops, which loads only the types listed here. The model was
     # just fitted in this process, so every type in it is trusted.
     trusted = skops.io.get_untrusted_types(data=skops.io.dumps(result.model))
+    reqs = _model_pip_requirements()
     with tempfile.TemporaryDirectory() as folder:
         mlflow.sklearn.save_model(
-            result.model, Path(folder, "model"), skops_trusted_types=trusted
+            result.model,
+            Path(folder, "model"),
+            skops_trusted_types=trusted,
+            pip_requirements=reqs,
         )
         size = sum(
             path.stat().st_size for path in Path(folder).rglob("*") if path.is_file()
@@ -493,7 +511,10 @@ def train(
         )
         log_diagnostics(result.diagnostics)
         mlflow.sklearn.log_model(
-            result.model, name="model", skops_trusted_types=trusted
+            result.model,
+            name="model",
+            skops_trusted_types=trusted,
+            pip_requirements=reqs,
         )
     return run.info.run_id, result
 
