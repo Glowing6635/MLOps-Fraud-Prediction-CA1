@@ -1,9 +1,9 @@
-# Deterministic cleaning — PBI #12
+# Fixed-rule cleaning (issue #12)
 
-`clean_frame` takes one table and returns its cleaned columns plus original
-values in `raw_<column>` columns. Every row and its original index are retained.
-Rules use a fixed vocabulary and explicit formats. There are no learned
-statistics, joins, imputation, scaling or row rejection rules.
+`clean_frame` takes one table and returns its cleaned columns, plus the original values
+in `raw_<column>` columns. It keeps every row and its original index. The rules use a
+fixed list of allowed values and explicit formats. They learn nothing from the data,
+join nothing, fill no gaps, scale nothing and reject no rows.
 
 ```python
 from mlops_fraud_prediction_ca1.cleaning import clean_frame
@@ -12,69 +12,74 @@ cleaned_orders = clean_frame(orders)
 # order_value is numeric; raw_order_value preserves the supplied value.
 ```
 
-Generated raw-column names must not collide with input columns. A collision
-raises rather than overwriting data. IDs remain opaque text: `001` differs
-from `1`. Preserve source/batch identity separately when loading multiple tables.
-Feature approval and train-only transformations remain consumer responsibilities.
+If a generated `raw_` name matches an existing input column, or two input columns share
+a name, `clean_frame` raises an error instead of overwriting data. IDs stay as text,
+so `001` and `1` are different. When you load more than one table, keep track of each
+row's source and batch yourself. Choosing which features are allowed, and fitting any
+transformation on training rows only, is up to the caller.
 
 ## Rules and numeric types
 
-| Fields | Cleaned representation | Unknown handling |
+| Fields | Cleaned value | When the value is unknown |
 | --- | --- | --- |
-| Country codes | Uppercase, boundary spaces removed | Missing, blank or unseen becomes unknown |
-| Collection/payment categories | Lowercase, boundary spaces removed | Missing, blank or unseen becomes unknown |
-| Mobile verification | Nullable `boolean` (`True`/`False`/`pd.NA`) | `yes`, blanks and missing remain unknown |
-| Order dates | Parsed `datetime64[ns]` | Invalid or unsupported format becomes `NaT` |
-| First-order timestamps | Parsed `datetime64[ns]` | Invalid or unsupported format becomes `NaT` |
-| Eight numeric amount/count fields | Nullable `Float64` | Invalid, Boolean, nonfinite or unsupported precision becomes unknown |
-| `is_fraud` | Nullable `Int8`, only zero/one | Other labels, Boolean and missing values become unknown |
-| IDs and other columns | Original values | No inferred coercion |
+| Country codes | Upper case, with spaces at either end removed | Missing, blank or unlisted values become unknown |
+| Collection and payment categories | Lower case, with spaces at either end removed | Missing, blank or unlisted values become unknown |
+| Mobile verification | Nullable `boolean` (`True`, `False` or `pd.NA`) | `yes`, blanks and missing values stay unknown |
+| Order dates | Parsed `datetime64[ns]` | Invalid values or unsupported formats become `NaT` |
+| First-order timestamps | Parsed `datetime64[ns]` | Invalid values or unsupported formats become `NaT` |
+| The eight amount and count fields | Nullable `Float64` | Invalid, true/false, infinite or too-large values become unknown |
+| `is_fraud` | Nullable `Int8`, only 0 or 1 | Other labels, true/false and missing values become unknown |
+| IDs and other columns | The original values | Not converted |
 
-Numeric fields convert a whole column at a time. Finite negatives, fractions,
-outliers and refunds are retained inside the supported range. To avoid silent
-rounding of large integers in model inputs, magnitudes at or above `2**53`
-become unknown; their exact originals remain available. This bound is fixed
-across batches. Nullable numeric arrays can be converted to model arrays with
-an explicit missing-value convention; learned missing-value handling must
-still fit on training rows only.
+Numeric fields are converted a whole column at a time. Negative numbers, fractions,
+outliers and refunds are kept, as long as they are finite and in range. Values of
+`2**53` or more, either side of zero, become unknown, so large whole numbers are never
+rounded silently in model inputs. Their exact originals are still kept. This limit is
+the same for every batch.
 
-Order formats are `YYYY/MM/DD`, `YYYY-MM-DD` and `YYYY/Mon/DD`, with
-case-insensitive English month abbreviations. Customer timestamps require
-`YYYY-MM-DD HH:MM:SS`. Padded dates and native database datetime objects are
-unsupported: database adapters must serialize to the documented format and
-verify their driver boundary.
+Nullable numeric columns can be turned into model arrays with an explicit rule for
+missing values. Any missing-value handling that is learned from data must still be
+fitted on training rows only.
 
-## Versioned category vocabulary
+Order dates can be `YYYY/MM/DD`, `YYYY-MM-DD` or `YYYY/Mon/DD`, where the English month
+abbreviation can be in any case. Customer timestamps must be `YYYY-MM-DD HH:MM:SS`.
+Dates with padding spaces, and date objects passed straight from a database, aren't
+supported. Database code must convert dates to the documented text formats and check
+what its driver returns.
 
-`CLEANING_POLICY_VERSION = "pbi12-v3"` names the fixed policy for numeric
-model dtypes, unsupported-precision handling, binary labels and nullable Boolean
-mobile verification. Category normalization reuses `standardise_categories`.
+## Versioned list of allowed values
 
-Sources are the supplied field definitions and examples and the historical
-PBI #3 category inventory. The [category decisions](category-standardisation.md) describe
-unresolved representations. Earlier EDA inspected the full extract, including
-the eventual test window; this reuse does not establish a train-only vocabulary
-or an untouched holdout. No incoming batch automatically expands the vocabulary.
+`CLEANING_POLICY_VERSION = "pbi12-v3"` names the fixed policy. It covers the numeric
+types for models, how too-precise values are handled, the 0 or 1 labels, and the
+nullable true/false mobile verification. Category values are normalised with
+`standardise_categories`.
+
+The allowed values come from the supplied field definitions and examples, and from the
+category inventory made in issue #3. The [category decisions](category-standardisation.md)
+describe spellings that are still unresolved. That earlier analysis looked at the full
+extract, including what later became the test window. So reusing it doesn't give a list
+built from training data only, or a holdout nobody has seen. No incoming batch adds to
+the list on its own.
 
 - Country: `MY`, `PH`, `PK`, `TH`, `BD`.
-- Collection: `delivery`, `pickup`, `self-pick-up`. The last two remain distinct.
+- Collection: `delivery`, `pickup`, `self-pick-up`. The last two stay separate.
 - Payment: `payment on delivery`, `cybersource`, `online banking`, `credit card`,
   `antfinancial gcash`, `generic creditcard`, `balance`, `antfinancial bkash`,
   `antfinancial truemoney`, `boost wallet`, `jazzcash wallet`, `invoice`,
   `adyen hpp molpay`, `no payment`, `cybersource applepay`, `paypal`,
   `xendit directdebit`.
-- Verification: `true`, `false`. `yes` and `on Delivery` remain unknown.
+- Verification: `true`, `false`. `yes` and `on Delivery` stay unknown.
 
-A future vocabulary change requires a version, source and reason. Consumers
+Any future change to the list needs a new version, a source and a reason. Callers
 should log the policy version. Labels never choose cleaning rules.
 
 ## Protected base reads and counts
 
-Load authorized rows before cleaning, then apply `clean_frame` independently to
-customers, orders and labels. The protected reader withholds test rows in
-ordinary reads; cleaning retains every row it receives and preserves the
-reader's `split_audit` metadata. Keep source/batch identity separately. Validate
-key completeness and uniqueness before joins and avoid joining unknown keys.
+Load only the rows you are allowed to see, then clean customers, orders and labels
+separately with `clean_frame`. In ordinary reads, the protected reader withholds the
+test rows. Cleaning keeps every row it receives and keeps the reader's `split_audit`
+record. Keep track of each row's source and batch yourself. Check that keys are present
+and unique before any join, and don't join on unknown keys.
 
 ```python
 from mlops_fraud_prediction_ca1.data import load_base_data
@@ -87,10 +92,10 @@ cleaned_orders = clean_frame(orders)
 cleaned_labels = clean_frame(labels)
 ```
 
-The notebook derives before/after row counts and counts unknown cells with
-`isna()` on recognized cleaned fields only. Original `raw_` columns and
-untouched fields do not contribute to unknown counts. No rows are rejected.
-The reference counts for the recorded base files in guarded analysis scope are:
+The notebook works out row counts before and after cleaning. It counts unknown cells
+with `isna()` on the cleaned fields only, so `raw_` columns and untouched fields don't
+add to the unknown counts. No rows are rejected. For the recorded base files, read in
+the protected analysis scope, the reference counts are:
 
 | Table | Before | After | Rejected | Unknown cells |
 | --- | ---: | ---: | ---: | --- |
@@ -98,15 +103,15 @@ The reference counts for the recorded base files in guarded analysis scope are:
 | Orders | 824,898 | 824,898 | 0 | 17,009 payment methods |
 | Labels | 824,885 | 824,885 | 0 | 0 |
 
-The reader separately withholds 124,991 test-window orders. Analysis includes
-2,341 orders on 11 May outside the frozen evaluation interval. Unknown counts
-refer to cells, not distinct rows. Original CSVs remain unchanged.
+The reader separately withholds 124,991 orders in the test window. Analysis includes
+the 2,341 orders on 11 May, which fall outside the frozen evaluation window. The unknown
+counts are cells, not distinct rows. The original CSV files are never changed.
 
-Use the same policy for incoming frames. Database adapters must supply the
-documented string formats; feature selection and learned preprocessing remain
-consumer responsibilities.
+Use the same policy for incoming tables. Database code must supply the documented text
+formats. Choosing features and fitting any learned preprocessing is still up to the
+caller.
 
-Tests live beside package code. Run `uv run pytest` from the repository root.
-The suites cover row retention, originals, duplicate indices, numeric dtypes,
-precision, determinism, fixed vocabularies, unknowns and protected-reader
-integration, including test-only sentinels.
+The tests sit next to the package code. Run `uv run pytest` from the repository root.
+They cover keeping rows, keeping originals, duplicate indexes, numeric types, precision,
+repeatable results, the fixed lists, unknown values and the protected reader. The
+reader tests put marker values in test-window rows and check that none come through.
