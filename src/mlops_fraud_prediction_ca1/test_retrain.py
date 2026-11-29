@@ -9,6 +9,7 @@ from types import ModuleType, SimpleNamespace
 import mlflow
 import pandas as pd
 import pytest
+import skops.io
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
@@ -77,7 +78,9 @@ def _snapshot():
 @pytest.fixture
 def tracker(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path / 'mlflow.db'}")
+    uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    monkeypatch.setenv("MLFLOW_REGISTRY_URI", uri)
     monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "retrain-test")
 
 
@@ -175,6 +178,70 @@ def test_shared_harness_stops_oversized_model_before_upload(inputs, tracker):
         mlflow.search_runs(experiment_names=["retrain-test"], output_format="list")
         == []
     )
+
+
+def test_cap_includes_logged_model_lineage_before_upload(
+    inputs, tracker, tmp_path, monkeypatch
+):
+    rows, _ = _snapshot()
+    options = {
+        "k": 1,
+        "seed": 42,
+        "labelled_windows": (rows.dropna(subset=["is_fraud"]), inputs.validation_rows),
+    }
+    run_id, fit = training.train(
+        _candidate(), max_model_size_bytes=retrain.MAX_ARTIFACT_BYTES, **options
+    )
+    run = mlflow.get_run(run_id)
+    model_id = run.outputs.model_outputs[0].model_id
+    client = mlflow.MlflowClient()
+    logged = client.get_logged_model(model_id)
+    inventory = client.list_logged_model_artifacts(model_id)
+    actual = sum(file.file_size for file in inventory if not file.is_dir)
+
+    saved = tmp_path / "standalone"
+    mlflow.sklearn.save_model(
+        fit.model,
+        saved,
+        skops_trusted_types=skops.io.get_untrusted_types(
+            data=skops.io.dumps(fit.model)
+        ),
+        pip_requirements=training._model_pip_requirements(),
+    )
+    standalone = sum(file.stat().st_size for file in saved.iterdir() if file.is_file())
+    reduced_cap = (standalone + actual) // 2
+    assert standalone < reduced_cap < actual
+
+    def unexpected_upload(*args, **kwargs):
+        pytest.fail("An over-limit package reached the MLflow upload API")
+
+    monkeypatch.setattr(mlflow.MlflowClient, "log_model_artifacts", unexpected_upload)
+    with pytest.raises(ValueError, match=rf"over the limit of {reduced_cap}"):
+        training.train(_candidate(), max_model_size_bytes=reduced_cap, **options)
+
+    assert run.data.metrics["model_size_bytes"] == actual
+    assert {metric.key: metric.value for metric in logged.metrics}[
+        "model_size_bytes"
+    ] == actual
+    assert logged.params["model_class"] == run.data.params["model_class"]
+    assert logged.source_run_id == run_id
+    assert logged.status == mlflow.entities.LoggedModelStatus.READY
+    uri = f"runs:/{run_id}/model"
+    assert mlflow.models.get_model_info(uri).model_id == model_id
+    version = mlflow.register_model(uri, "capped-candidate")
+    assert version.run_id == run_id
+    assert mlflow.sklearn.load_model(f"models:/{version.name}/{version.version}")
+
+    runs = client.search_runs([run.info.experiment_id])
+    (rejected,) = [item for item in runs if item.info.run_id != run_id]
+    assert rejected.info.status == "FAILED"
+    assert not rejected.outputs.model_outputs
+    assert client.list_artifacts(rejected.info.run_id) == []
+    models = client.search_logged_models([run.info.experiment_id])
+    (rejected_model,) = [model for model in models if model.model_id != model_id]
+    assert rejected_model.source_run_id == rejected.info.run_id
+    assert rejected_model.status == mlflow.entities.LoggedModelStatus.FAILED
+    assert client.list_logged_model_artifacts(rejected_model.model_id) == []
 
 
 def test_artifact_limit_matches_the_champion_rule_and_rejects_52_4_mb(
