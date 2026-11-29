@@ -93,15 +93,15 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     )
 
 
-def create_db_engine(settings: Settings) -> Engine:
-    """The SQLAlchemy engine for the configured MySQL database. It connects on first use."""
+def create_db_engine(settings: Settings, *, server_scope: bool = False) -> Engine:
+    """Build a lazy MySQL engine, optionally without selecting the configured schema."""
     url = URL.create(
         "mysql+pymysql",
         username=settings.db_user,
         password=settings.db_password,
         host=settings.db_host,
         port=settings.db_port,
-        database=settings.db_name,
+        database=None if server_scope else settings.db_name,
     )
     # hide_parameters keeps the values a failed statement sent, which are data
     # rows, out of the error text that commands print and logs keep.

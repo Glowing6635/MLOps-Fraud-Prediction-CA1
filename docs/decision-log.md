@@ -785,6 +785,36 @@ local result. Still open as listed above: the team-server log, the #15 review an
   - Three-way scoring parity verified across `training.score_labelled_rows`, `final_test._features`, and `review_queue` both in `test_customer_history.py` and across 5 live validation orders (`order_date = 2023-04-09`, non-zero 30-day counts matching identically).
 - Pick and registration (29 Nov 2026): SpiralSky chose the combined child `319d13f11eb246e5b5ff625589d356fd` over `v5`, since it caught 222 more frauds at K and had the better AP on the same comparison. Its logged model was registered as `fraud-candidate` `v7` (`READY`, source `models:/m-0fd928a247ea4369a3feb9d16215bbcd`) with no alias, and the aliases read back unchanged: `champion` is `v5` and `challenger` is `v6`. The scoring mode is `as_trained`, and the freeze commit is `aeb5f6c31f90650c1f460f8e36a507da696e8893`. `config/final_test.toml` still names `v5` and `config/time_split.toml` is still locked, so #23 waits for SpiralSky's explicit go-ahead and a commit that changes the version to `7`.
 
+## D24-01: The rehearsal reset refuses by name, not by a list of team resources
+
+- Recorded: 2026-11-24. Owner: SpiralSky. Affected PBIs: #24 (criterion 2).
+- Decision: `rehearsal-reset` runs only when the database name and MLflow experiment name (#2 settings) both start with `rehearsal` and differ from `TEAM_DB_NAME` / `TEAM_MLFLOW_EXPERIMENT_NAME` when those are set. Database-name comparisons ignore case. The live wrapper uses the same preflight with the effective #2 settings before opening ingress or running SQL.
+- Reason: a required prefix fails safe if the team variable is forgotten, and the team-name check catches a rehearsal-named copy of team resources.
+
+## D24-02: Bind both rehearsal readers to the selected database
+
+- Recorded 2026-11-28. Owner SpiralSky. Affects #24 AC1 on draft #160.
+- Settled. Keep the scoped #2 selection of the approved RDS target and
+  `rehearsal` schema, together with the process-selected `rehearsal` MLflow
+  experiment. Preserve the saved team MLflow selection. Use the two existing
+  personal SELECT-only receipts as evidence for that database.
+- Provenance. The earlier draft at `c6427a3` established the dated effective
+  configuration but held the second receipt's endpoint binding open. The
+  verified original owner relay supplied the endpoint and matched that #2
+  host in a local comparison. The 00:24 UTC RDS match, 27 November port
+  inventory and 17:19 UTC authenticated active-experiment lookup still
+  supply the infrastructure evidence. The
+  [AC1 evidence map](rehearsal-batches.md#ac1--rehearsal-configuration-and-reader-access)
+  records the receipt and processing times separately.
+- Alternatives and impact. Asking the teammate to confirm the endpoint again
+  or repeat the SELECT would duplicate evidence for this target. Waiting for
+  a fresh RDS lookup would delay the correction after the prior attempt
+  exited 254. The dated evidence supports the recorded target and historical
+  reader access. A change to that target would require binding both readers
+  to the newly selected database.
+- Owner decision. No new target or credential choice is pending. Feature
+  review is still due on the draft.
+
 ## D18-01 — Baseline rule, account age, loyalty and the threshold selection procedure
 
 - Recorded: 2026-11-23. Accountable engineer: SpiralSky. Affected PBIs: #18

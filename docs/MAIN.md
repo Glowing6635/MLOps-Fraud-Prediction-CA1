@@ -25,6 +25,9 @@
 - [Final test-window scoring](final-test.md): how the final champion and the
   rule are scored once on the test window, and what the run logs.
 
+- [Rehearsal batches and reset](rehearsal-batches.md) — synthetic practice batches, the guarded rehearsal reset and the one-command live run.
+
+
 
 - [Baseline rule inputs](baseline-rule.md) — account age for the hard-coded
   rule, and how missing or negative ages are handled.
