@@ -6,7 +6,7 @@ Installed consumers outside this checkout must provide `config_path` explicitly;
 no missing/malformed configuration falls back to an unlocked read.
 
 ```python
-from mlops_fraud_prediction_ca1.data import load_base_data, load_category_data
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data, load_category_data
 
 customers, training_orders, labels = load_base_data("data", purpose="train")
 _, validation_orders, validation_labels = load_base_data("data", purpose="validation")
@@ -92,7 +92,7 @@ Private ingestion helpers are not consumer APIs.
 ## SQL integration contract
 
 ```python
-from mlops_fraud_prediction_ca1.splitting import sql_date_predicate
+from mlops_fraud_prediction_ca1.modeling.splitting import sql_date_predicate
 
 predicate, params = sql_date_predicate(
     purpose="train", config_path="config/time_split.toml"

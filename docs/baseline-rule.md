@@ -406,7 +406,7 @@ from pathlib import Path
 
 import mlflow.sklearn
 
-from mlops_fraud_prediction_ca1.training import load_window
+from mlops_fraud_prediction_ca1.modeling.training import load_window
 
 
 def require(condition, message):
@@ -432,7 +432,7 @@ rows.sort_values(["country_code", "order_id"], kind="stable").to_csv(
 PY
 
   date -u +%Y-%m-%dT%H:%M:%SZ
-  uv run --locked --offline python -m mlops_fraud_prediction_ca1.verify_registered_scores \
+  uv run --locked --offline python -m mlops_fraud_prediction_ca1.modeling.verify_registered_scores \
     "$D18_REFERENCE_CSV" "$REGISTERED_SCORES"
 
   uv run --locked --offline rule-report --data-dir "$APPROVED_DATA_DIR" \

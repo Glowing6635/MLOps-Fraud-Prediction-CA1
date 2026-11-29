@@ -69,7 +69,7 @@ Each engineer explains every entry without looking at the log: its reason, and w
   order's country itself for a run that asks for it.
   `refund_value` is evaluation-only, because a later refund is not established
   pre-shipping information. `is_fraud` is target-only for the current order.
-- Code: `src/mlops_fraud_prediction_ca1/leakage.py`; audit inventory remains
+- Code: `src/mlops_fraud_prediction_ca1/features/leakage.py`; audit inventory remains
   evidence, distinct from the executable column-selection policy. Selection
   does not clean rows, encode features or enforce a training pipeline.
 
@@ -507,7 +507,7 @@ not met.
 - Decision: four tables, `batches`, `customers`, `orders` and `labels`, each with a `batch_id`. Orders and labels are keyed by `country_code` and `order_id`, and customers by `customer_id` and `batch_id`. Money is `DECIMAL(30, 12)`, and each value cleaning can change keeps its original text in a `raw_` column. Each engineer reads through their own read-only login.
 - Reason and source: the [data dictionary](data-dictionary.md), "Keys" and "Cleaned and original values", from the kickoff data analysis's (#3) linkage findings.
 - Later changes: #33 added the `review_queue` table on 26 November (056d6e5) and changed no existing table.
-- Code: `src/mlops_fraud_prediction_ca1/schema.sql`.
+- Code: `src/mlops_fraud_prediction_ca1/data/schema.sql`.
 
 ## D30-01: Model reviews meet on Friday afternoons
 

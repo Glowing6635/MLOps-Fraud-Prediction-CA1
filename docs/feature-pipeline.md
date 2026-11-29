@@ -7,8 +7,8 @@ their dtypes. The training harness logs the whole pipeline as one MLflow model, 
 loading a run or registered version applies the same steps to order inputs.
 
 ```python
-from mlops_fraud_prediction_ca1.feature_pipeline import build_pipeline
-from mlops_fraud_prediction_ca1.training import baseline_model
+from mlops_fraud_prediction_ca1.features.feature_pipeline import build_pipeline
+from mlops_fraud_prediction_ca1.modeling.training import baseline_model
 
 pipeline = build_pipeline(baseline_model(), group="order_log")
 ```
@@ -62,7 +62,7 @@ The locked Python environment must be available in the `uv` cache.
 ```sh
 umask 077
 export MLFLOW_DISABLE_TELEMETRY=true
-uv run --locked --offline python -m mlops_fraud_prediction_ca1.verify_packaged_pipeline \
+uv run --locked --offline python -m mlops_fraud_prediction_ca1.modeling.verify_packaged_pipeline \
   --data-dir "$APPROVED_DATA_DIR" --registry-dir "$LOCAL_REGISTRY_DIR"
 ```
 

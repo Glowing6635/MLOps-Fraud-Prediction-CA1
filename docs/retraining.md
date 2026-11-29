@@ -97,7 +97,7 @@ uv run --locked run-batch --mode release --final-test-run-id "$FINAL_TEST_RUN_ID
 ```
 
 For a batch already in the database, the equivalent command is
-`uv run retrain-batch BATCH_ID mlops_fraud_prediction_ca1.retrain_inputs:build_inputs --mode release --final-test-run-id "$FINAL_TEST_RUN_ID"`.
+`uv run retrain-batch BATCH_ID mlops_fraud_prediction_ca1.modeling.retrain_inputs:build_inputs --mode release --final-test-run-id "$FINAL_TEST_RUN_ID"`.
 
 Release reads one repeatable-read snapshot of labelled orders from the #6
 training start onward, including orders dated after the frozen test window.

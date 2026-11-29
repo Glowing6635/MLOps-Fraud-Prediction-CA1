@@ -1,6 +1,6 @@
 # Category standardization
 
-`standardise_categories` in `mlops_fraud_prediction_ca1.categories` returns
+`standardise_categories` in `mlops_fraud_prediction_ca1.features.categories` returns
 original values, proposed values, frequencies and validation status. It leaves
 the supplied Series unchanged. Callers inspect the returned report to decide
 which proposed values to use; the function never applies changes to its input.
@@ -46,7 +46,7 @@ by this function. Alias mappings are explicit and applied once, not chained.
 ```python
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.categories import standardise_categories
+from mlops_fraud_prediction_ca1.features.categories import standardise_categories
 
 raw_country_codes: pd.Series = pd.Series(["MY", "my", " PK "], dtype="string")
 preview: pd.DataFrame = standardise_categories(raw_country_codes, case="upper")

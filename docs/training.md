@@ -1,6 +1,6 @@
 # Training harness
 
-`src/mlops_fraud_prediction_ca1/training.py` fits a model on the training window,
+`src/mlops_fraud_prediction_ca1/modeling/training.py` fits a model on the training window,
 scores the validation window with the top-K evaluator and logs the run to MLflow. Every
 candidate model uses it, so all runs record the same facts and can be re-run.
 
@@ -35,7 +35,7 @@ runs under one parent run (see "Comparing the customer columns"). Each command p
 both children's run IDs. Random forest caps its 100 trees at 2,400 leaves per tree to
 fit within the retraining model-size limit (#25). Extra trees uses 200 trees. Both
 require at least 50 training samples per leaf. The models are in
-`src/mlops_fraud_prediction_ca1/models.py`.
+`src/mlops_fraud_prediction_ca1/modeling/models.py`.
 
 `--k-status` says where K comes from, and is tagged `k_status` on all three runs. It
 defaults to `D5-01: product owner assumption, K = 250`; with another `--k`, the command
@@ -52,8 +52,8 @@ A candidate model calls the harness from Python with any scikit-learn classifier
 pipeline that has `predict_proba`:
 
 ```python
-from mlops_fraud_prediction_ca1.top_k import K
-from mlops_fraud_prediction_ca1.training import compare_customer_columns, train
+from mlops_fraud_prediction_ca1.modeling.top_k import K
+from mlops_fraud_prediction_ca1.modeling.training import compare_customer_columns, train
 
 run_id, result = train(my_pipeline, "data", k=K, seed=0)
 parent_id, (without_id, without), (with_id, with_columns) = compare_customer_columns(
@@ -170,7 +170,7 @@ A caller that has already read labelled orders, such as per-batch retraining fro
 team database (issue #25), passes them in instead of a data folder:
 
 ```python
-from mlops_fraud_prediction_ca1.training import score_labelled_rows, train
+from mlops_fraud_prediction_ca1.modeling.training import score_labelled_rows, train
 
 run_id, result = train(
     my_pipeline,

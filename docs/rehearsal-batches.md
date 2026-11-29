@@ -1,12 +1,12 @@
 # Rehearsal reset and practice batches (PBI #24)
 
-`mlops_fraud_prediction_ca1.rehearsal` generates fully synthetic practice
+`mlops_fraud_prediction_ca1.pipeline.rehearsal` generates fully synthetic practice
 batches in the base file format. Values come from seeded random generators, so
 no real order, customer or label is read or copied. Nothing is committed: the
 CSVs are written on demand to a directory you choose.
 
 ```bash
-uv run python -m mlops_fraud_prediction_ca1.rehearsal --out output/rehearsal
+uv run python -m mlops_fraud_prediction_ca1.pipeline.rehearsal --out output/rehearsal
 ```
 
 Each batch is a directory whose three files share the suffix that #20 uses as
@@ -169,7 +169,7 @@ The candidate integrates draft #160 on dev after #186. All four PBI #24 checklis
   `d81a156fd1da2a2a0ccf0be75b79fb6eeb5c8f05:docs/evidence/24-live-evidence.md`.
 - **AC2 offline refusal.** At draft #160 head
   `6688380d53379023a16c4578f604af3265cdfff9`, five regression cases passed in
-  [`test_rehearsal_reset.py`](../src/mlops_fraud_prediction_ca1/test_rehearsal_reset.py).
+  [`test_rehearsal_reset.py`](../tests/pipeline/test_rehearsal_reset.py).
   The cases cover rejection of both team target names, including configured
   names with a rehearsal prefix. A rebuild with a team database name made
   no database or MLflow calls.

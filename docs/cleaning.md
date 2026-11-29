@@ -6,7 +6,7 @@ Rules use a fixed vocabulary and explicit formats. There are no learned
 statistics, joins, imputation, scaling or row rejection rules.
 
 ```python
-from mlops_fraud_prediction_ca1.cleaning import clean_frame
+from mlops_fraud_prediction_ca1.data.cleaning import clean_frame
 
 cleaned_orders = clean_frame(orders)
 # order_value is numeric; raw_order_value preserves the supplied value.
@@ -77,7 +77,7 @@ reader's `split_audit` metadata. Keep source/batch identity separately. Validate
 key completeness and uniqueness before joins and avoid joining unknown keys.
 
 ```python
-from mlops_fraud_prediction_ca1.data import load_base_data
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data
 
 customers, orders, labels = load_base_data(
     data_dir, purpose="analysis", raw_strings=True

@@ -69,7 +69,7 @@ version keeps its registry entry. A new champion records the prior version in
 ## Move the alias and roll back
 
 ```python
-from mlops_fraud_prediction_ca1 import champion
+from mlops_fraud_prediction_ca1.modeling import champion
 
 # Use an MlflowClient configured for the target registry.
 champion.move_champion(client, "fraud-candidate", "<version>", "reason")

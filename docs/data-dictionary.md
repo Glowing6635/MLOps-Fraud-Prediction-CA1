@@ -1,6 +1,6 @@
 # Data dictionary
 
-The team database in RDS MySQL holds the three source files, one row per source row, plus a table of loaded batches and the daily review queue (issue #33). `src/mlops_fraud_prediction_ca1/schema.sql` creates it, and `docs/runbook.md` gives the steps.
+The team database in RDS MySQL holds the three source files, one row per source row, plus a table of loaded batches and the daily review queue (issue #33). `src/mlops_fraud_prediction_ca1/data/schema.sql` creates it, and `docs/runbook.md` gives the steps.
 
 ## Diagram
 
