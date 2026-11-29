@@ -34,31 +34,76 @@ requires a finite numeric SGD amount for every aligned order, including
 currently unflagged orders that could be selected at another review capacity.
 A recorded zero passes.
 
-After the freeze and mode checks, the #23 producer must prepare the authorized
-cleaned orders, verify that their unique `(country_code, order_id)` keys
-match the scoring cohort one-to-one, and run the amount check **before claiming
-the window, fitting, or predicting**. Call it on the same aligned cleaned
-frame that will be used for the comparison and export.
+The data custodian can run the preflight locally, before the protected claim,
+using two files already approved for this use. If either file is unavailable,
+the provenance is unknown, or the inventory can only be obtained from the
+amount file or a protected read, **stop before the claim**. Use the existing
+authorization process for access to the files.
 
-```python
-from mlops_fraud_prediction_ca1.impact_report import preflight_order_amounts
+- The amounts CSV has exactly `country_code,order_id,order_value,currency`.
+  Supply cleaned eligible orders from a source the custodian has verified as
+  reporting amounts in SGD. Every amount row must explicitly say `SGD`.
+- The eligible inventory CSV has exactly `country_code,order_id` from a
+  separately approved inventory of the intended #23 eligible scoring cohort.
+  It must be established independently of the amount file.
 
-preflight_order_amounts(orders)
+Use UTF-8 CSVs with headers. The command compares literal composite keys in
+both directions. Keep leading zeros, case and any surrounding spaces exactly
+as supplied. Both files must be nonempty, with complete and unique keys.
+
+```sh
+uv run --locked impact-preflight \
+  --amounts-csv "$APPROVED_AMOUNTS" \
+  --eligible-keys-csv "$APPROVED_ELIGIBLE_KEYS" \
+  --amount-source "$APPROVED_SGD_SOURCE_REF" --currency SGD
 ```
 
-On `ValueError`, stop before the claim and use the aggregate diagnostic to
-check source amounts and cleaning. Keep the cohort intact and use verified
-source amounts when resolving a failure. The check does not validate
-alignment, authorization or ledger state. The claim must still check under
-its lock that the window is unused.
+Use a non-sensitive source reference that the custodian can resolve in the
+approval record, such as a ledger or manifest reference. A pass prints one
+JSON summary with the aligned order count,
+the declared source and currency, and the SHA-256 of each supplied file's exact
+bytes. Exit 2 prints an aggregate error. Stop on failure and have the custodian
+check the inventory, source amounts and cleaning, preserving the eligible
+cohort and using verified source values. The command performs zero currency
+conversions and writes only to the terminal. Keep the files and any retained
+summaries for real inputs in the authorized environment.
+
+The custodian must attest to the source, each input's authorization, the
+inventory's independence and completeness, and the SGD provenance. The #23
+owner must attest that the actual frozen scoring cohort and the cleaned amounts
+used in the comparison and export match the preflight inputs by composite key.
+Record that linkage with the two preflight digests, the freeze commit and the
+eventual #23 run ID. After scoring, verify the private scored export's SHA-256
+against the `export_sha256` tag and the report for that same #23 run, then
+check the #34 report's `input_sha256` against that digest. Retain the private
+export with its authorized run record so report retries can reuse the same
+scores. The existing #23 lock and window eligibility checks remain required.
 
 The current #23 scorer loads test inputs after claiming the window and checks
-amounts when building the optional private export. It records the export's
-SHA-256 in the tagged run and report. The #23 owner must establish authorized
-pre-claim input access, wire and rehearse the check, and retain the private
-export with its run record so report retries can reuse the same scores. The
-consumer rejects invalid exports. The producer can still discover unusable
-amounts after the one-shot window has been claimed.
+amounts when building the optional private export. This standalone preflight
+uses only the two explicitly supplied local CSVs. It has no access to the
+#23 claim, freeze, or MLflow state. A pass establishes the contract for the
+supplied files. The actual #23 run and linkage require the authorized
+attestations above.
+
+#### Rehearse with generated rows
+
+```sh
+mock_dir=$(mktemp -d)
+printf '%s\n' 'country_code,order_id,order_value,currency' \
+  'SG,001,0,SGD' 'MY,001,12.5,SGD' 'SG,NA,4,SGD' > "$mock_dir/amounts.csv"
+printf '%s\n' 'country_code,order_id' 'SG,NA' 'SG,001' 'MY,001' > "$mock_dir/keys.csv"
+printf '%s\n' 'country_code,order_id,order_value,currency' \
+  'SG,001,0,SGD' 'MY,001,12.5,MYR' 'SG,NA,4,SGD' > "$mock_dir/invalid.csv"
+
+uv run --locked impact-preflight --amounts-csv "$mock_dir/amounts.csv" \
+  --eligible-keys-csv "$mock_dir/keys.csv" --amount-source mock-ledger-v1 --currency SGD
+uv run --locked impact-preflight --amounts-csv "$mock_dir/invalid.csv" \
+  --eligible-keys-csv "$mock_dir/keys.csv" --amount-source mock-ledger-v1 --currency SGD
+```
+
+The first call reports `"aligned_orders": 3` and `"status": "passed"`.
+The second exits 2 with `1 of 3 rows lack an explicit SGD currency.`
 
 ### CSV and report
 
