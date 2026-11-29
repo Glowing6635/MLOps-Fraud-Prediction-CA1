@@ -66,6 +66,11 @@ def customer_history_features(
     scored = left.dropna(subset=["customer_id"]).copy()
     if scored.empty or daily.empty:
         return result
+    # The frozen CSV and SQL reader can give identical keys different string
+    # dtypes. The as-of join requires equal dtypes, and object keeps key values intact.
+    if not scored.dtypes[_CUSTOMER].equals(daily.dtypes[_CUSTOMER]):
+        scored[_CUSTOMER] = scored[_CUSTOMER].astype(object)
+        daily[_CUSTOMER] = daily[_CUSTOMER].astype(object)
     scored["row"] = range(len(scored))
     scored["cutoff"] = scored["date"] - pd.Timedelta(days=label_delay_days)
 

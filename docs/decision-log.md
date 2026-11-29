@@ -35,7 +35,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Champion selection, v2 features, and registry moves | D15-01 to D15-07, D22-01, D22-03, D22-04 |
-| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02 |
+| Per-batch retraining, deployment settings, and stage budget | D25-01, D25-02, D26-01, D27-01, D27-02 |
 | Final test-window evaluation | D23-01 |
 
 ## Handover check
@@ -452,6 +452,21 @@ training. Preserve existing final-evaluation artifacts when policy changes.
 - Recorded: 2026-11-24. Affected PBI: #25.
 - Decision: use the #20 reader and #6 train predicate for the shared RDS snapshot. Count exclusions in the database and score all candidates and the current champion on the same frozen validation input. No window changed. Release mode follows #23.
 - Reason: this lets retraining run independently of the #24 rehearsal tooling and keeps the frozen test rows out of the training process.
+
+## D25-02: Released batches use the finished final-test record
+
+- Recorded: 2026-11-29. Affected PBI: #25. Evaluation follows D25-01 and scores
+  the digest-pinned #6 validation export against the pinned current champion.
+- Decision: Release is explicit and requires both the #6 holdout unlock and a
+  finished #23 run for the same test window (D23-01). Keep the one-shot scoring
+  switch off. Validate both gates before batch downloads. Use one repeatable-read
+  snapshot from the unchanged #6 training start onward, with no upper date bound.
+- Keep the supported recipes on `dev`, including combined v2 (D22-04). Compare
+  on the same frozen export, log overlap with training and label release scores
+  in-sample and ineligible for promotion. The comparison reads the champion's
+  fixed registry version and leaves the registry and #23 evidence unchanged.
+- No evaluation-window dates or holdout settings changed in this integration.
+  The approved-input rehearsal and the D27-01 timing still need venue evidence.
 
 ## D27-01: Wall-clock budget for a practice batch
 
