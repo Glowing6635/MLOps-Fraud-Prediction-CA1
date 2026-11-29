@@ -1,6 +1,6 @@
 # PBI #25: expected engineers and the stored candidate list retrained for each batch.
-# Provisional: owners are the git accounts that supply models today. The team confirms
-# the roster; each logged #22 second version is added as its own [[models]] entry.
+# Provisional account keys and stored recipes. See docs/retraining.md for the
+# dated source runs, missing history inputs and remaining team qualification.
 # `factory` names a function in mlops_fraud_prediction_ca1.models; `params` are the
 # stored estimator overrides (no search at retraining time).
 engineers = ["spiralsky", "glowing6635"]
@@ -16,3 +16,20 @@ name = "boosted-trees"
 owner = "glowing6635"
 factory = "boosted_trees_model"
 params = {}
+
+# D22-03 country + 14-day recency, logged as b2bd3d5fa09c40eb8a0dc25494615377.
+[[models]]
+name = "boosted-trees-v2"
+owner = "glowing6635"
+factory = "boosted_trees_model"
+params = { histgradientboostingclassifier__random_state = 0 }
+country_input = true
+recency_half_life_days = 14.0
+
+# D22-03 country-only, logged separately as 12211efba1a9439894aba6b331ac7bae.
+[[models]]
+name = "boosted-trees-v2-country-only"
+owner = "glowing6635"
+factory = "boosted_trees_model"
+params = { histgradientboostingclassifier__random_state = 0 }
+country_input = true

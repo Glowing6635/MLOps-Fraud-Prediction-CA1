@@ -160,6 +160,60 @@ def test_labelled_rows_from_the_database_score_like_the_base_files(data_dir):
             fit_and_score(_Recorder(), k=5, seed=0, **wrong)
 
 
+def test_country_and_recency_reach_fit_without_weighting_validation(
+    data_dir, monkeypatch
+):
+    train_rows, validation_rows = (rows.copy() for rows in _database_rows(data_dir))
+    for rows in train_rows, validation_rows:
+        # Both orders sharing an ID must reach the model with their own country.
+        first, second = rows.index[:2]
+        rows.loc[second, "order_id"] = rows.loc[first, "order_id"]
+        rows.loc[second, "country_code"] = "TH"
+        assert not rows.duplicated(["country_code", "order_id"]).any()
+
+    weighted = boosted_trees_model()
+    classifier = weighted[-1]
+    fit = classifier.fit
+    received = []
+
+    def record(features, target, sample_weight):
+        received.append((features, target, sample_weight))
+        return fit(features, target, sample_weight=sample_weight)
+
+    monkeypatch.setattr(classifier, "fit", record)
+    result = fit_and_score(
+        weighted,
+        k=5,
+        seed=0,
+        labelled_windows=(train_rows, validation_rows),
+        country_input=True,
+        recency_half_life_days=14.0,
+    )
+    ((features, target, weights),) = received
+    assert len(features) == result.train_orders == len(train_rows)
+    transformed = weighted[0].get_feature_names_out()
+    thailand = list(transformed).index("pipeline__country_code_TH")
+    np.testing.assert_array_equal(
+        features[:, thailand], train_rows.country_code.eq("TH")
+    )
+    np.testing.assert_array_equal(target, train_rows.is_fraud)
+    dates = pd.to_datetime(train_rows.order_date)
+    np.testing.assert_allclose(weights, 0.5 ** ((dates.max() - dates).dt.days / 14))
+    assert weights.max() == 1.0
+    assert score_labelled_rows(weighted, validation_rows, k=5) == result.report
+
+
+@pytest.mark.parametrize("half_life", [0, -1, True, "14", np.nan, np.inf])
+def test_recency_weighting_rejects_invalid_half_lives(half_life):
+    with pytest.raises(ValueError, match="positive finite"):
+        training._recency_weights(pd.Series(["2023-03-01"]), half_life)
+
+
+def test_recency_weighting_rejects_invalid_dates():
+    with pytest.raises(ValueError, match="valid order_date"):
+        training._recency_weights(pd.Series(["2023-03-01", "bad"]), 14)
+
+
 def test_exploratory_runs_add_customer_columns_only_on_request(data_dir):
     _, order_only = load_window(data_dir, "train", exploratory=False)
     _, with_customers = load_window(data_dir, "train", exploratory=True)

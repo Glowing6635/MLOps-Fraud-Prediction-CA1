@@ -441,6 +441,29 @@ Recorded 2026-11-26 for [per-batch retraining (#25)](https://github.com/Glowing6
 - Open: #23 evidence, the authorized holdout switch, release proof and the
   attribution of first valid labels for older orders (D25-01).
 
+## D25-03: Country and training-only recency in the locked batch path
+
+- Recorded: 2026-11-29. Accountable engineer: SpiralSky. Affected PBIs: #25,
+  #22, #27.
+- Decision: the three-URL `run-batch` CLI uses the D25-01 pinned input factory
+  and the same TOML roster as `retrain-batch`. It commits through #20 before
+  the one guarded training snapshot. Candidates are scored against the
+  immutable champion on frozen validation. A candidate failure leaves the
+  committed batch available for a retry, lets the other candidates finish, and
+  yields exit status 1.
+- Recipe provenance: Glowing6635's D22-03 at [PR #189, `adc3b297`](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/tree/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04),
+  via `retrain.team_evaluation_inputs` and `training.score_labelled_rows`.
+  The recency recipe uses order country and weights every training order by
+  `0.5 ** (age_days / 14)` from the newest eligible training date. Validation
+  is unweighted. The country-only recipe uses the same preprocessing and
+  uniform weights. Keep both prior roster entries as well. See the
+  [dated roster](retraining.md#roster-and-release-mode) for account keys,
+  distinct run IDs, per-fit evidence and the unresolved qualification of the
+  country-only v6 artifact and SpiralSky's D22-01 history candidate.
+- Scope: local recipe parity and a disposable CLI rehearsal. The approved
+  comparison, full #22 coverage, live integration, #27 stage and pipeline timing,
+  and the release gates in D25-02 remain separate.
+
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.

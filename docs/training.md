@@ -168,8 +168,12 @@ customer date checks need the base files.
 from the champion. `train` raises `ValueError` before anything is logged if one of
 those metrics has a harness metric's name, such as `train_orders`, or if the saved
 model folder is over `max_model_size_bytes`.
-`score_labelled_rows` scores a model fitted elsewhere, such as the champion, on the
-same features, and returns its top-K report.
+`country_input=True` adds the order country as a categorical input.
+`recency_half_life_days` applies exponential decay from the latest training
+order date as classifier weights during fit. Validation is unweighted.
+`score_labelled_rows` uses a fitted model's order feature names, including the
+country when required, and returns its top-K report. See
+[Per-batch retraining](retraining.md) for the stored recipes.
 
 ## Re-running a run
 

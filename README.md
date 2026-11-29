@@ -16,7 +16,7 @@
 ### Batch command
 
 From the repository root, run `uv sync` and configure `.env` or your environment
-using `.env.example`. The preflight requires the database host, name, username
+using `.env.example`. The command requires the database host, name, username
 and password, plus the MLflow tracking URI, experiment name, username
 (`MLFLOW_TRACKING_USERNAME`) and password (`MLFLOW_TRACKING_PASSWORD`).
 
@@ -27,7 +27,11 @@ Pass them in that order and quote each URL to preserve its query string.
 uv run run-batch "$CUSTOMERS_URL" "$ORDERS_URL" "$LABELS_URL"
 ```
 
-The command prints the target database host, database name, and MLflow experiment. Until the fetch and validate stage (#19) is integrated, it then exits with status 1 before downloading data or connecting to either service.
+The command prints the target database and MLflow experiment, loads the batch,
+and retrains the roster in locked evaluation mode. Configure the frozen
+validation export and the pinned champion version and run ID as described in
+[Per-batch retraining](docs/retraining.md). Each invocation prints its ETL run
+ID and reports any candidate failures with exit status 1.
 
 ### Checks
 CI (`.github/workflows/ci.yml`) runs on every pull request: `ruff check`, `ruff format --check`, `pytest`, a licence and vulnerability check of the dependencies, a gitleaks scan of the full history, and a check that the pull request's source and target branches follow `docs/contributors/README.md`. Run the first three locally with `uv run`.

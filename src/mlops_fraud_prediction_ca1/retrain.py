@@ -25,6 +25,8 @@ class ModelSpec:
     owner: str
     build: Callable[[], object]
     params: Mapping[str, object] = field(default_factory=dict)
+    country_input: bool = False
+    recency_half_life_days: float | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,11 @@ def retrain(
         name = f"{spec.name}-{batch_id}-{etl_run_id}"
         try:
             estimator = spec.build().set_params(**spec.params)
+            recipe = {}
+            if spec.country_input:
+                recipe["country_input"] = True
+            if spec.recency_half_life_days is not None:
+                recipe["recency_half_life_days"] = spec.recency_half_life_days
             run_id, result = train_candidate(
                 estimator,
                 k=inputs.k,
@@ -159,6 +166,7 @@ def retrain(
                     "validation_sha256": validation_hash,
                     "model_params": repr(dict(spec.params)),
                 },
+                **recipe,
             )
             report.results[spec.name] = {
                 **comparison(result),

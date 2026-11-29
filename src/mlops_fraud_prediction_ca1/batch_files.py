@@ -142,8 +142,9 @@ def _batch_id(sources: dict[str, str]) -> str:
         name = _file_name(source)
         match = re.fullmatch(rf"{table}_(.+)\.csv", name)
         if not match or not _BATCH_ID.fullmatch(match.group(1)):
+            display_name = name or f"The {table} file"
             raise BadFileNames(
-                f"{name or source} should be named {table}_<batch>.csv, where <batch>"
+                f"{display_name} should be named {table}_<batch>.csv, where <batch>"
                 " is up to 64 letters, digits, _ or -."
             )
         suffixes.add(match.group(1))

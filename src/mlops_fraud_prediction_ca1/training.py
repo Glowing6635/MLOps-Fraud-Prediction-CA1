@@ -186,6 +186,32 @@ def _model_inputs(features: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+def _with_country(keys: pd.DataFrame, features: pd.DataFrame) -> pd.DataFrame:
+    """Append the order's country as a categorical input, preserving row alignment."""
+    country = keys["country_code"].astype(object)
+    return features.assign(
+        country_code=country.where(country.notna(), np.nan).to_numpy()
+    )
+
+
+def _recency_weights(order_dates: pd.Series, half_life_days: float) -> np.ndarray:
+    """Weight each training order relative to the latest eligible training date."""
+    if (
+        isinstance(half_life_days, (bool, np.bool_))
+        or not isinstance(half_life_days, (int, float))
+        or not np.isfinite(half_life_days)
+        or half_life_days <= 0
+    ):
+        raise ValueError("recency_half_life_days must be a positive finite number.")
+    dates = pd.to_datetime(order_dates, errors="coerce")
+    if dates.empty or dates.isna().any():
+        raise ValueError(
+            "Training rows need valid order_date values for recency weighting."
+        )
+    age_days = (dates.max() - dates).dt.days.to_numpy(dtype=float)
+    return np.power(0.5, age_days / half_life_days)
+
+
 def fit_and_score(
     estimator,
     data_dir: str | Path | None = None,
@@ -194,6 +220,8 @@ def fit_and_score(
     seed: int | None,
     exploratory: bool = False,
     labelled_windows: tuple[pd.DataFrame, pd.DataFrame] | None = None,
+    country_input: bool = False,
+    recency_half_life_days: float | None = None,
 ) -> FitResult:
     """Fit `estimator` on the training window and evaluate it on the validation window.
 
@@ -208,7 +236,8 @@ def fit_and_score(
     `estimator` is a scikit-learn classifier or pipeline with `predict_proba`; it gets a
     DataFrame of the feature columns. `seed` goes to every `random_state` parameter it
     has; with `None`, the estimator keeps its own. `k` is the daily review capacity for
-    the top-K evaluator, set before any result is seen.
+    the top-K evaluator, set before any result is seen. With D22-03, the order's country
+    can be included as a categorical feature. Recency weights apply only to training.
     """
     if (data_dir is None) == (labelled_windows is None):
         raise ValueError(
@@ -235,9 +264,21 @@ def fit_and_score(
             for purpose in ("train", "validation")
         )
     )
+    if country_input:
+        train_x = _with_country(train_keys, train_x)
+        validation_x = _with_country(validation_keys, validation_x)
     check_feature_columns(train_x)
+    fit_params = {}
+    if recency_half_life_days is not None:
+        weights = _recency_weights(train_keys.order_date, recency_half_life_days)
+        weight_param = (
+            f"{estimator.steps[-1][0]}__sample_weight"
+            if hasattr(estimator, "steps")
+            else "sample_weight"
+        )
+        fit_params[weight_param] = weights
     start = time.perf_counter()
-    estimator.fit(train_x, train_keys.is_fraud)
+    estimator.fit(train_x, train_keys.is_fraud, **fit_params)
     fit_seconds = time.perf_counter() - start
     report = evaluate_top_k(
         validation_keys, estimator.predict_proba(validation_x)[:, 1], k
@@ -265,6 +306,8 @@ def train(
     seed: int | None,
     exploratory: bool = False,
     labelled_windows: tuple[pd.DataFrame, pd.DataFrame] | None = None,
+    country_input: bool = False,
+    recency_half_life_days: float | None = None,
     tags: dict[str, str] | None = None,
     extra_metrics: Callable[[FitResult], dict[str, float]] | None = None,
     max_model_size_bytes: int | None = None,
@@ -299,6 +342,8 @@ def train(
         seed=seed,
         exploratory=exploratory,
         labelled_windows=labelled_windows,
+        country_input=country_input,
+        recency_half_life_days=recency_half_life_days,
     )
     data = (
         dataset_hashes(data_dir)
@@ -354,6 +399,8 @@ def train(
                 "k": k,
                 "seed": seed,
                 "exploratory": exploratory,
+                "country_input": country_input,
+                "recency_half_life_days": recency_half_life_days,
                 "label_delay_days": ASSUMED_LABEL_DELAY_DAYS,
                 "cleaning_policy_version": CLEANING_POLICY_VERSION,
                 **{name: getattr(policy, name).isoformat() for name in _CUTOFFS},
@@ -383,10 +430,17 @@ def score_labelled_rows(estimator, rows: pd.DataFrame, *, k: int) -> TopKReport:
     """Score labelled order rows with a fitted model and evaluate them at K and 2K.
 
     `rows` are as for `fit_and_score`'s `labelled_windows`, so a model fitted elsewhere,
-    such as the champion, is scored on the same features as a harness run.
+    such as the champion, is scored on the order features it was fitted with.
     """
     keys, features = _labelled_inputs(rows)
-    return evaluate_top_k(keys, estimator.predict_proba(features)[:, 1], k)
+    columns = list(getattr(estimator, "feature_names_in_", features.columns))
+    if "country_code" in columns:
+        features = _with_country(keys, features)
+    if missing := sorted(set(columns) - set(features.columns)):
+        raise ValueError(
+            f"Frozen validation cannot supply fitted model features: {missing}."
+        )
+    return evaluate_top_k(keys, estimator.predict_proba(features[columns])[:, 1], k)
 
 
 def compare_customer_columns(
@@ -468,12 +522,15 @@ def rerun(run_id: str, data_dir: str | Path) -> dict:
             f"The input files differ from the logged run's: {', '.join(changed)}."
         )
     model = clone(mlflow.sklearn.load_model(f"runs:/{run_id}/model"))
+    half_life = params.get("recency_half_life_days", "None")
     result = fit_and_score(
         model,
         data_dir,
         k=int(params["k"]),
         seed=None,
         exploratory=params["exploratory"] == "True",
+        country_input=params.get("country_input") == "True",
+        recency_half_life_days=None if half_life == "None" else float(half_life),
     )
     caught, logged_caught = (
         result.report.at_k.fraud_caught,

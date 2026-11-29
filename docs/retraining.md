@@ -1,15 +1,27 @@
 # Per-batch retraining (PBI #25)
 
-After #20 commits the batch, run from the repository root:
+Run from the repository root with the locked uv environment, the three HTTP(S)
+batch CSV URLs, an account that can load and read the configured database, and
+write access to the configured MLflow experiment:
+
+```sh
+uv run --locked run-batch "$CUSTOMERS_URL" "$ORDERS_URL" "$LABELS_URL"
+```
+
+The command validates the CSVs, resolves the pinned evaluation inputs, commits
+the batch through #20, then retrains in evaluation mode. After a candidate
+failure, the batch stays loaded. A retry of the same batch skips already stored
+rows and uses a new invocation ID. If #20 already committed the batch, the
+standalone command uses the same evaluation inputs and model roster:
 
 ```sh
 uv run --locked retrain-batch BATCH_ID mlops_fraud_prediction_ca1.retrain_inputs:build_inputs
 ```
 
-Configure the database and MLflow connection with the variables in `.env.example`
-and use a database account with read access to the loaded tables. The command
-uses the configured MLflow experiment. The checked-in factory also reads these
-settings from the process environment or the same local `.env`:
+Configure the database and MLflow connection with the variables in `.env.example`.
+The standalone evaluation command needs read access to the loaded tables. Both
+commands use the configured MLflow experiment and the following environment or
+`.env` settings:
 
 | Setting | Value |
 | --- | --- |
@@ -27,16 +39,17 @@ keys or rows outside the #6 validation window. The harness logs the SHA-256 of
 the parsed validation frame serialized as CSV, which can differ from the byte
 digest pinned for the original file.
 
-A pipeline caller can pass
-`--etl-run-id ID` or call `run_evaluation_mode(..., etl_run_id=ID)` with its
-invocation ID. Supply a fresh ID per invocation. The command generates one when
-omitted. Run names have the form `<model>-<batch_id>-<etl_run_id>`.
+`run-batch` prints its targets and generates an `etl_run_id` before fetching
+the CSVs. The standalone command generates one unless given `--etl-run-id ID`.
+A pipeline caller can supply its own fresh ID to `run_evaluation_mode`.
+Run names have the form `<model>-<batch_id>-<etl_run_id>`.
 
 The factory returns `EvaluationInputs` with the result of `load_roster()`,
 the frozen #6 validation frame, D5-01's K = 250 and the fitted #15 champion and
-run ID. Both the champion and candidates must accept the same four order
-features. The command checks manifest coverage against the supplied roster
-before reading data.
+run ID. A fitted champion can take the four order features and the order's
+country when present in its fitted feature names. A champion needing customer
+history requires a separately qualified scoring input. The command checks
+manifest coverage against the supplied roster before reading training data.
 
 The #20/#154 reader fetches order records once with the #6 `train` SQL
 predicate. An aggregate query in the same repeatable-read transaction counts
@@ -47,10 +60,10 @@ omitted from fits. Old and new counts are eligible, valid-label orders from
 other batches and the invocation's batch, respectively. The command prints
 these counts and records them on every successful candidate run.
 
-Every candidate and the champion use the shared harness's order features and
-top-K evaluator on the same validation frame. Each candidate run records its
-scores, champion run ID and scores, score deltas, validation digest and
-estimator parameters. The command reports a failed candidate, attempts the
+Every candidate and the champion use the shared top-K evaluator on the same
+unweighted validation frame. Each candidate run records its scores, champion
+run ID and scores, score deltas, validation digest and estimator and recipe
+parameters. The command reports a failed candidate, attempts the
 remaining candidates, and exits 1 if any candidate failed. Evaluation runs
 are tagged `champion_eligible=False` for #161's automatic candidate discovery.
 
@@ -63,23 +76,50 @@ Full #27 demo-machine timing is pending.
 
 ## Roster and release mode
 
-`config/retrain_roster.toml` lists the expected engineers and the stored candidate
-list; `retrain_roster.load_roster()` returns them and checks every engineer has a
-model. Factories resolve only to `*_model` functions in `models.py`. The owners
-are provisional until the team confirms the roster; add each logged #22 version as
-its own entry.
+`config/retrain_roster.toml` is the roster for both commands. Factories resolve
+to `*_model` functions in `models.py`. The provisional roster carried over in
+`1e8c675` keeps its model names and account keys. The 29 November integration
+adds two stored recipes with seed 0, using the same categorical imputation
+and one-hot encoding as the existing boosted-trees factory.
+
+| Roster model | Account key | Recipe |
+| --- | --- | --- |
+| `baseline` | `spiralsky` | Existing logistic regression on the four order features. PR #189 calls this recipe `baseline-logistic` under `SpiralSky`. |
+| `boosted-trees` | `glowing6635` | Existing uniform-weight, four-order-feature boosted trees. D22-03 cites v1 run `6df17fe9a7264709a77dcf8e9bafe09a`. |
+| `boosted-trees-v2` | `glowing6635` | Order country and 14-day recency. PR #189 uses the same model name under `Glowing6635`. D22-03 cites run `b2bd3d5fa09c40eb8a0dc25494615377`, historically reported as `fraud-candidate` v5. |
+| `boosted-trees-v2-country-only` | `glowing6635` | Order country with uniform weights. D22-03 cites run `12211efba1a9439894aba6b331ac7bae`, historically reported as `fraud-candidate` v6. PR #189's two-entry batch manifest omits this separately logged variant. |
+
+The country and recency recipes come from Glowing6635's D22-03 and training
+commit [`7311e9c4`](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/commit/7311e9c4a372b3663148899a4225ad7db3adafa6),
+as recorded in [PR #189 at `adc3b297`](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/tree/adc3b2971fe5e7dffffb9a6b45f82ba2681a2d04).
+D22-03 reports 3,403 fraud caught at K, 7.59 s fit time and 1,046,058 saved
+bytes for the recency run. For the country-only run it reports 3,272 caught,
+8.39 s fit time and 1,045,485 bytes. These are historical per-model results.
+In the supported recipe, every eligible training row is passed to the fit.
+The recency variant passes weights of `0.5 ** (age_in_days / 14)` to the
+classifier, measured back from the latest eligible training order. Country is
+categorical. D22-03 assumes the order's marketplace is known at placement.
+Customer country and identifiers stay out of the inputs.
+
+The disposable run exercises both recipes. Actual v6 artifact binding to the
+approved champion comparison, formal #15 review and a timed #27 rehearsal
+covering the late entry are still open. SpiralSky's D22-01 boosted-trees
+history v2 is a separate locally logged recipe. It needs team run provenance
+and qualification of point-in-time order/customer linkage and the three
+strictly prior history counts, including two using the 30-day label delay.
+This roster does not dispatch it. Team confirmation of the complete
+engineer and #22 model roster remains open.
 
 Before using release mode, record #23's final evaluation and obtain approval
 for the #6 holdout switch. The reader enforces `test_locked = false`; verifying
 #23 evidence is an operator prerequisite. After those gates,
 `uv run --locked retrain-batch BATCH_ID module:factory --mode release` reads
 labelled orders dated on or after `train_start` in `config/time_split.toml`,
-including later batches. It never touches #23 results or the champion
-artifact; runs are tagged `retrain_mode=release`, `champion_eligible=False`.
-Because release training permits the validation window, its runs carry
-`scores_out_of_sample=False`. Each run still logs the
-comparison against the current champion on the frozen validation rows for the
-record. The comparison cannot support promotion. The run stops if the
+including later batches. Release runs are tagged `retrain_mode=release`
+and `champion_eligible=False`. Because release training permits the validation
+window, its runs carry `scores_out_of_sample=False`. Each run reads the pinned
+champion for its comparison on the frozen validation rows and leaves the #23
+results and registry state intact. The comparison cannot support promotion. The run stops if the
 requested batch has no eligible rows. See [D25-02](decision-log.md#d25-02-release-mode-retraining-and-its-in-sample-scores).
 
 ## Shared training harness
@@ -89,44 +129,61 @@ reading base CSV files. The harness records `data_source=labelled_windows`
 and records `batch_id`, `etl_run_id`, `champion_run_id`, `validation_sha256`,
 `model` and `owner` as run tags. The run name uses `mlflow.runName`, candidate
 overrides use `model_params`, and counts and comparisons are metrics. The
-harness converts decimal order values to numbers and preserves the estimator's
-random state when the seed is omitted. It reports models over 50,000,000 bytes
+harness converts decimal order values to numbers, preserves a stored
+estimator random state when the seed is omitted, and logs `country_input`
+and `recency_half_life_days` as recipe parameters. It reports models over 50,000,000 bytes
 as candidate failures before artifact upload.
 
 ## Offline rehearsal
 
-The fixture uses 12 old orders, 8 new orders dated 2023-03-26 and 3 new orders
-dated 2025-01-06 as exclusion controls. A separate six-order synthetic validation
-CSV uses 2023-04-01. The fixture is independent of #24.
+The fixture uses 12 old orders, 8 new orders dated 2023-03-26 and 3 new
+orders dated 2025-01-06 as exclusion controls. A separate six-order
+synthetic validation CSV uses 2023-04-01. The order IDs repeat across MY
+and TH to exercise composite keys. The fixture is independent of #24.
 
-From the repository root with the locked uv environment available, create a
-disposable directory. The setup uses the #20 loader on SQLite, fits a synthetic
-champion on the old rows and pins its local registry version and validation
-export in `offline.env`. The second command runs the installed CLI.
+From the repository root, set up the disposable SQLite stores. The setup
+loads the old batch, fits a synthetic champion with the country input,
+and pins its local registry version, source run and validation export.
+The offline launcher serves the incoming CSVs on loopback and invokes the
+installed `run-batch` entry point with the SQLite database adapter.
 
 ```sh
 practice_dir=$(mktemp -d)
-UV_OFFLINE=1 uv run --locked python scripts/p25_practice.py --out "$practice_dir" --prepare-offline
+UV_OFFLINE=1 uv run --locked python scripts/p25_practice.py --out "$practice_dir" \
+  --prepare-offline --defer-incoming
+UV_OFFLINE=1 uv run --locked python scripts/p25_practice.py --out "$practice_dir" \
+  --run-offline
+UV_OFFLINE=1 uv run --locked python scripts/p25_practice.py --out "$practice_dir" \
+  --run-offline --fail-baseline
+```
+
+The first invocation loads 11 rows per table and exits 0. The second skips
+those already stored rows, logs the three remaining candidates and exits 1
+after the injected baseline failure. Each invocation prints one
+`SQLite fixture training snapshots=1` and a fresh ETL run ID. Each successful
+run in the local `p25-offline-retrain` experiment should show
+`train_orders=20`, `train_old_rows=12`, `train_new_rows=8`, `excluded_rows=3`,
+`excluded_late_rows=3` and `excluded_invalid_label_rows=0`. Compare run names,
+the pinned synthetic champion run ID, shared validation digest, recipe
+parameters, saved model sizes and per-fit times. Reload the saved models to
+check their fitted features and validation scores.
+
+You can exercise the standalone command on the same stores after the batch
+load. It uses the generated settings and the explicit fixture factory.
+
+```sh
 UV_OFFLINE=1 PYTHONPATH=scripts uv run --locked --env-file "$practice_dir/offline.env" \
   retrain-batch p25-practice p25_practice:build_inputs
 ```
 
-Look for one `SQLite fixture training snapshots=1` and the printed counts.
-In the local `p25-offline-retrain` MLflow experiment both roster runs should
-have `train_orders=20`, `train_old_rows=12`, `train_new_rows=8`,
-`excluded_rows=3`, `excluded_late_rows=3`, and
-`excluded_invalid_label_rows=0`. Compare their run names, shared
-`validation_sha256`, champion run ID, `model_size_bytes` and `fit_seconds`.
-The adapter runs the application's loader and training SELECTs on SQLite
-with adapted schema and bound parameters. MySQL strict mode, collation,
-isolation semantics and RDS or S3 timings are outside the scope of the SQLite
-exercise.
-
-Adding `--mode release` must be refused with the #6 holdout locked.
-Keep it locked for this exercise. The offline proof uses genuinely new order
-keys. A first valid label on an older order can contribute training data but
-is counted as old. With only such contributions, the release guard would reject
-the batch. Production attribution still needs agreement with the #20 owner. Remove the disposable directory after inspecting the runs.
+Appending `--mode release` must be refused with the #6 holdout locked. Keep
+it locked for the exercise. The fixture uses genuinely new order keys. A first
+valid label on an older order can contribute training data but is counted as
+old. With only such contributions, the release guard would reject the batch.
+Production attribution still needs agreement with the #20 owner. The adapter
+runs the application loader and training SELECTs with adapted schema and SQL
+parameters. MySQL strict mode, collation and isolation and RDS/S3 timings lie
+outside the SQLite exercise. Remove the disposable directory after inspection.
 
 ## Earlier live synthetic rehearsal
 
@@ -139,13 +196,13 @@ applies to the source-branch rehearsal.
 
 ## Acceptance status
 
-The offline exercise covers the shared snapshot dispatch, counts, candidate
-artifact logging, per-invocation run names and the comparison with a fitted
-synthetic champion. The CLI tests exercise failure isolation and the locked
-release guard. Both evaluation and release runs are ineligible for automatic
-champion selection.
+The offline exercise covers the shared snapshot, row counts, recipe logging
+and reloads, failure isolation, invocation identities and comparison with a
+fitted country-aware synthetic champion. Evaluation and release runs are
+ineligible for automatic champion selection. The offline exercise leaves the
+registry aliases and the #6 holdout settings intact.
 
-The confirmed engineer roster and #22 logged versions, official frozen #6
-validation export and approved champion binding, #23 final-evaluation evidence,
-authorized holdout switch, post-#23 release proof and #27 demo-machine timings
-are pending.
+The confirmed engineer and #22 roster, official frozen #6 validation export
+and approved champion binding, qualifying RDS/team MLflow rehearsal, #23
+final-evaluation evidence, authorized holdout switch, post-#23 release proof
+and #27 demo-machine timings are pending.
