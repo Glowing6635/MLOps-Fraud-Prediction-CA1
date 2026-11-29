@@ -102,6 +102,12 @@ def validate_manifest(models: Sequence[ModelSpec], engineers: Sequence[str]) -> 
         )
 
 
+def champion_needs_history(champion_model: object) -> bool:
+    """Whether scoring the champion needs the training rows, as its history features do."""
+    features = set(getattr(champion_model, "feature_names_in_", ()))
+    return bool(features & set(HISTORY_COLUMNS))
+
+
 def retrain(
     inputs: EvaluationInputs,
     *,
@@ -112,6 +118,7 @@ def retrain(
     score_rows: Callable,
     log: Callable[[str], None],
     parallel: bool = False,
+    champion_report=None,
 ) -> RetrainReport:
     validate_manifest(inputs.models, inputs.engineers)
     validation, split = split_orders(inputs.validation_rows, purpose="validation")
@@ -141,8 +148,9 @@ def retrain(
     validation_hash = hashlib.sha256(
         validation.to_csv(index=False).encode()
     ).hexdigest()
-    champion_features = set(getattr(inputs.champion_model, "feature_names_in_", ()))
-    if champion_features & set(HISTORY_COLUMNS):
+    if champion_report is not None:
+        champion = champion_report
+    elif champion_needs_history(inputs.champion_model):
         champion = score_rows(
             inputs.champion_model, validation, k=inputs.k, history_rows=train_rows
         )

@@ -35,7 +35,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03, D22-04 |
-| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02, D27-03, D27-04, D27-05 |
+| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02, D27-03, D27-04, D27-05, D27-06 |
 | Final test-window evaluation | D23-01 |
 
 ## Handover check
@@ -497,7 +497,7 @@ not met.
 - Recorded: 2026-11-29. Owner: Glowing6635. Affected PBIs: #27. Status: on the training cache branch with D27-03.
 - Decision: when MLflow is a server over the network, `retrain` trains and logs the manifest's candidates at the same time, one thread each, and collects their results in manifest order. A local store trains them one after another. MLflow keeps the active run for each thread. A candidate that fails while the others run gets one more try on its own, so a clash over a shared resource doesn't fail the batch. A failure still doesn't stop the other candidates.
 - Reason: in the timed runs on 29 Nov each candidate took 27 to 35 s from start to end, and fitting was only 3.5 to 8.0 s of that, since the rest was MLflow calls over a slow route. Running them at the same time brought the stage down from 124 to 132 s to 87 to 100 s.
-- Limit: the cold audit found that two `log_model` calls at once can fail on a local file store, so a local store runs them one after another. The parallel path has only been timed against the team server, where it finished every time in three timed runs. A failed first try can also leave a failed run with the same `etl_run_id`, so the run count for that batch can then be higher than the number of candidates.
+- Limit: for a server, D27-05 now replaces the `log_model` call these threads made. The cold audit found that two `log_model` calls at once can fail on a local file store, so a local store runs them one after another. The parallel path has only been timed against the team server, where it finished every time in three timed runs. A failed first try can also leave a failed run with the same `etl_run_id`, so the run count for that batch can then be higher than the number of candidates.
 
 ## D27-05: A run's files and values are sent to the team server at the same time
 
@@ -505,6 +505,13 @@ not met.
 - Decision: when MLflow is a server over the network, `train` sends a candidate's parameters and tags in one request, uploads every file of the diagnostics and of the saved model at the same time, and sends the metrics and the diagnostics tags in one last request. The model is saved as the run's `model/` folder, so `runs:/<run id>/model` still loads it, but the run has no separate logged model object. A local store logs the way it did before.
 - Reason: the trace of a batch on 29 Nov showed 71 requests to the team server, and each took 0.5 to 1.2 s from this laptop. A candidate's run made about 35 of them one after another, and now it makes about 5 rounds. A slower network makes every request cost more, so fewer rounds help more there.
 - Limit: one connection uploaded the 1 MB boosted-trees model at about 0.6 Mbit/s, so that one file can still take about 14 s. Batch candidates are not registered, so nothing else needs the logged model object, but the MLflow models page no longer lists them.
+
+## D27-06: The champion is scored while the training window is checked, and the model file is compressed before upload
+
+- Recorded: 2026-11-30. Owner: Glowing6635. Affected PBIs: #27. Status: on the training cache branch after D27-05.
+- Decision: when the champion has no history features, `run-batch` loads it and scores it on the validation rows while the training window is still being checked, and `retrain` takes that score instead of scoring again. A champion with history features is still scored once the training rows have arrived. For a server, each `.skops` file in a run's model folder is also rewritten with its entries compressed before the upload, which `skops.io.load` reads the same way. If the rewrite fails, the original file is uploaded.
+- Reason: in the warm timed run on 30 Nov the champion took 13.6 s to load and score before any candidate started, while the training check took 21.5 s with nothing else running. skops stores its entries uncompressed, and the registered v7 file of 1,050,407 bytes came to 265,491 bytes. Uploading that one file took 14.3 s on its own.
+- Limit: the logged `model_size_bytes` is still the size before compression, so the size limit stays comparable with earlier runs.
 
 ## D26-01 — Apply and verify the deployment settings before rollout
 

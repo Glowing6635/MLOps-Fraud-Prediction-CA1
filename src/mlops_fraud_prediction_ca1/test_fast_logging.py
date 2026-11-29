@@ -296,3 +296,40 @@ class _Context:
 
     def __exit__(self, *exc):
         return False
+
+
+def test_a_skops_file_is_rewritten_smaller_and_still_loads(tmp_path):
+    import io
+    import zipfile
+
+    import skops.io
+    from sklearn.linear_model import LogisticRegression
+
+    model = LogisticRegression().fit([[0.0], [1.0], [2.0], [3.0]], [0, 0, 1, 1])
+    target = tmp_path / "model" / "model.skops"
+    target.parent.mkdir()
+    skops.io.dump(model, target)
+    before = target.stat().st_size
+    assert {i.compress_type for i in zipfile.ZipFile(target).infolist()} == {
+        zipfile.ZIP_STORED
+    }
+
+    fast_logging._compress_skops(tmp_path)
+
+    kinds = {i.compress_type for i in zipfile.ZipFile(target).infolist()}
+    assert kinds == {zipfile.ZIP_DEFLATED}
+    assert target.stat().st_size < before
+    assert not list(tmp_path.rglob("*.tmp"))
+    data = target.read_bytes()
+    loaded = skops.io.load(
+        io.BytesIO(data), trusted=skops.io.get_untrusted_types(data=data)
+    )
+    assert list(loaded.predict([[0.0], [3.0]])) == list(model.predict([[0.0], [3.0]]))
+
+
+def test_a_skops_file_that_cannot_be_rewritten_is_left_as_it_was(tmp_path):
+    target = tmp_path / "model.skops"
+    target.write_bytes(b"not a zip file")
+    fast_logging._compress_skops(tmp_path)
+    assert target.read_bytes() == b"not a zip file"
+    assert not list(tmp_path.rglob("*.tmp"))

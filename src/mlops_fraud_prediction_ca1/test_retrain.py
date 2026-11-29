@@ -478,3 +478,25 @@ def test_a_candidate_that_fails_without_parallel_training_is_not_retried(
     )
     assert report.exit_code == 1
     assert sorted(calls) == sorted(model.name for model in inputs.models)
+
+
+def test_a_champion_report_given_in_advance_is_used_and_the_champion_is_not_scored_again(
+    inputs, monkeypatch
+):
+    monkeypatch.setattr(retrain, "read_training_snapshot", lambda engine: _snapshot())
+    ahead = _score_champion(inputs.champion_model, inputs.validation_rows, k=inputs.k)
+
+    def must_not_score(*args, **kwargs):
+        raise AssertionError("scored the champion again")
+
+    report = retrain.retrain(
+        inputs,
+        batch_id="new",
+        etl_run_id="etl-ahead",
+        read_rows=lambda: _snapshot(),
+        train_candidate=lambda estimator, **kwargs: ("run", _fake_result()),
+        score_rows=must_not_score,
+        log=lambda _: None,
+        champion_report=ahead,
+    )
+    assert report.exit_code == 0 and not report.failures

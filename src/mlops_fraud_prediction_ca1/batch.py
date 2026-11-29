@@ -48,7 +48,8 @@ from .batch_files import BatchError, read_batch
 from .config import SettingError, Settings, create_db_engine, load_settings
 from .loading import load_batch
 from .rds_reads import read_labelled_orders, read_training_snapshot
-from .retrain import retrain, team_evaluation_inputs
+from .retrain import champion_needs_history, retrain, team_evaluation_inputs
+from .splitting import split_orders
 from .top_k import K
 from .training import score_labelled_rows, train
 
@@ -184,21 +185,27 @@ def _run(
     with _stage("Clean and load"):
         before = _count_rows(engine)
         load_batch(engine, batch)
-    # The two reads are independent, and each waits mostly on the network.
-    with _stage("Read training data"), ThreadPoolExecutor(2) as pool:
+    # The reads are independent, and each waits mostly on the network. The champion
+    # needs only the validation rows when it has no history features, so it is loaded
+    # and scored while the training window is still being checked.
+    with _stage("Read training data"), ThreadPoolExecutor(3) as pool:
         training_read = pool.submit(
             read_training_snapshot, engine, cache_dir=_training_cache_dir()
         )
         validation_read = pool.submit(_labelled_orders, engine, "validation")
-        train_snapshot = training_read.result()
+        champion_load = pool.submit(_load_champion, settings)
         validation_rows = validation_read.result()
+        champion_run_id, champion_model = champion_load.result()
+        champion_report = None
+        if not champion_needs_history(champion_model):
+            champion_report = _score_champion_early(champion_model, validation_rows)
+        train_snapshot = training_read.result()
     source = train_snapshot[0].attrs.get("source")
     if source:
         seconds = train_snapshot[0].attrs.get("fingerprint_seconds")
         timing = "" if seconds is None else f", fingerprint {seconds:.1f} s"
         sys.stdout.write(f"Training rows from the {source}{timing}\n")
     with _stage("Train and log"):
-        champion_run_id, champion_model = _load_champion(settings)
         inputs = team_evaluation_inputs(
             validation_rows,
             champion_run_id=champion_run_id,
@@ -215,6 +222,7 @@ def _run(
             score_rows=score_labelled_rows,
             log=lambda message: sys.stdout.write(f"{message}\n"),
             parallel=_is_remote(settings.mlflow_tracking_uri),
+            champion_report=champion_report,
         )
         if report.exit_code:
             failed = ", ".join(sorted(report.failures))
@@ -258,6 +266,12 @@ def _count_rows(engine: Engine) -> dict[str, int]:
             table: connection.exec_driver_sql(f"SELECT COUNT(*) FROM {table}").scalar()
             for table in _TABLES
         }
+
+
+def _score_champion_early(champion_model: object, validation_rows: pd.DataFrame):
+    """Score the champion on the validation rows exactly as `retrain` would."""
+    validation, _ = split_orders(validation_rows, purpose="validation")
+    return score_labelled_rows(champion_model, validation, k=K)
 
 
 def _is_remote(tracking_uri: str) -> bool:
