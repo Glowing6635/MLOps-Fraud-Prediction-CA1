@@ -6,4 +6,4 @@ test_end_exclusive = "2023-05-11"
 test_locked = true
 
 # Enable only after model, threshold and preprocessing freeze. Access is logged.
-final_evaluation_enabled = false
+final_evaluation_enabled = true
