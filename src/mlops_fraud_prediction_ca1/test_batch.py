@@ -485,6 +485,8 @@ def test_warm_cache_saves_the_rows_and_the_champion_and_says_where(
 
     monkeypatch.setattr(batch, "read_training_snapshot", training)
     monkeypatch.setattr(batch, "_pinned_inputs", lambda: calls.append("champion"))
+    # The fake settings must not change the tracking address for later tests.
+    monkeypatch.setattr(batch.mlflow, "set_tracking_uri", lambda uri: None)
 
     assert batch.warm_cache([]) == 0
     assert calls == [("train", tmp_path), "champion"]
