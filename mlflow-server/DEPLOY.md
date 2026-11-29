@@ -479,7 +479,8 @@ and the four secrets, and write to the new bucket. Then run the block below.
 - The script attaches the DB
   group and sets its VPC and the available default-for-AZ subnets in zones offering
   `t3.small` at creation.
-- It waits up to 18 minutes.
+- It waits up to 18 minutes, then retries `/health` for about 5 minutes while
+  MLflow finishes its first start, and exits non-zero if it never answers OK.
 - `--create-only` refuses to reuse an existing environment.
 
 ```bash
