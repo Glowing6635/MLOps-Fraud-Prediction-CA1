@@ -13,7 +13,21 @@ A restart drill ends and restarts the AWS sandbox, then times how long the servi
 | 17 Nov 2026 | #11 restart drill, `docs/runbook.md`, MLflow run `39e1099e1d374b048c8a1d8ee4bafec9` | The sandbox session ended and was started again. RDS was not stopped. | RDS, the MLflow server and the recorded model work again, with every run and the model still there. | Ending the session terminated the MLflow server's Beanstalk instance, and Beanstalk launched a new one when the sandbox started, about a minute before the drill. RDS kept running and logged no events. The runs and the model were still there, since they live in RDS and S3, and the model reproduced its recorded predictions. | 1:04 in total |
 | 26 Nov 2026 | #11 restart drill, `docs/runbook.md`, no MLflow run logged | `fraud-db` was stopped for 2:06 (16:34 to 18:40 SGT) and the laptop's public IP had changed before the drill. | After starting `fraud-db`, RDS and MLflow answer and the model check logs a drill run. | `fraud-db` took 6:13 to become available, MLflow answered 200 OK before the drill, and `uv run restart-drill` timed out at 29:58 on port 3306. Adding a `/32` rule for the changed laptop IP on the RDS security group restored access. | Timed out at 29:58 (RDS start-up wait 6:13) |
 | 28 Nov 2026 | #11 restart drill, `docs/runbook.md`, MLflow run `0309c936027a46b9af6af8a9fc40f027` | The sandbox expired and was renewed; the replacement MLflow Beanstalk instance had booted before renewal and backed off into a 34-minute retry sleep (`sleep 2048`). | Once `fraud-db` is available and MLflow recovers, the drill verifies RDS, MLflow and the recorded v1 model. | Rebooting the replacement MLflow EC2 instance recovered `/health` to 200 OK in 1:35, and `uv run restart-drill` passed in 0:34. | 0:34 total (plus 1:35 EB EC2 reboot) |
-| Not run yet | #29 release rehearsals | Not run yet | Not run yet | Not run yet | Not run yet |
+| 29 Nov 2026 | #27 and #29 rehearsals on the `rehearsal` database, before any speed fix | A two-batch run of `uv run run-batch` from Richard Go's laptop, outside us-east-1, against RDS and MLflow in us-east-1. | Each batch finishes in 3:00 or less. | The batches took 9:46 and 15:55. Three causes: whole-table scans while loading (63 s), a correlated customers subquery in the training read (315 to 689 s), and MLflow running `uv export` four times per model (190 s). | 9:46 and 15:55 in total |
+| 29 Nov 2026 | #27 and #29 rehearsals after indexed lookups, a flat customers join and a cached requirements list (`d57e3eb`) | The same two-batch run. | Each batch finishes in 3:00 or less. | The batches took 4:57 and 5:12. The training read still took 80 s, and training and logging took 188 s and 204 s, mostly from about 80 MLflow HTTP calls at 0.75 s each. | 4:57 and 5:12 in total |
+| 29 Nov 2026 | #27 and #29 rehearsals after parallel date-range reads, one upload of the diagnostics tables and logging metrics after the model (`5492d85`) | The same run, with the batch loaded as rehearsal 2. | The batch finishes in 3:00 or less. | The second batch took 2:21, with the stage times in the table below. The training read took 35.9 s against its 15 s budget, since the reads are limited by the network to RDS. The run, `review-queue`, the #28 Prefect flow and the Step 6 scan all passed with `password_hits: 0 0`. | 2:21 in total |
+| Not run yet | #29 release rehearsal on a mobile hotspot | Not run yet | Not run yet | Not run yet | Not run yet |
+
+Each stage's time in a #29 rehearsal, against the budget in decision D27-01:
+
+| Run | Fetch and validate | Clean and load | Read training data | Train and log | Report | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| Budget | 25 s | 30 s | 15 s | 85 s | 15 s | 180 s |
+| `d57e3eb`, rehearsal 1 | 3.9 s | 16.6 s | 80.3 s | 188.3 s | 7.9 s | 297.2 s |
+| `d57e3eb`, rehearsal 2 | 3.7 s | 15.3 s | 79.9 s | 204.0 s | 8.1 s | 311.5 s |
+| `5492d85`, rehearsal 2 | 3.3 s | 13.4 s | 35.9 s | 80.5 s | 7.6 s | 140.9 s |
+
+Only the last row meets the total. The training read is still over its own budget, and the total stays under 180 s only because the train and log stage is faster than its budget. Rehearsal 1 of the last run was not timed in the log, so only rehearsal 2 is shown. The laptop's network name was not recorded.
 
 Each stage's time, from the start of the drill:
 

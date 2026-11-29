@@ -116,6 +116,8 @@ To time a run as the three-minute check (#27) asks, rebuild the rehearsal databa
 Measure-Command { uv run run-batch $env:CUSTOMERS_URL $env:ORDERS_URL $env:LABELS_URL | Out-Default }; $LASTEXITCODE
 ```
 
+On 29 Nov 2026, a run from a laptop outside us-east-1 took 140.9 seconds in total, and the stage times are in [the failure log](failure-log.md). The training read took 35.9 seconds against its 15-second budget, so the run depends on the train and log stage finishing early. A slower network can push the total over 180 seconds, so time the run again on the demo network.
+
 ## Daily review queue
 
 After a batch is loaded, this ranks its orders with the champion: the version of the registered model `fraud-candidate` that its alias `champion` names in MLflow. Nothing is retrained. Use the same `.env` as for loading a batch, with the `<name>_writer` user.
@@ -156,6 +158,8 @@ Before each deadline, back up the `fraud`, `mlflow` and `mlflow_auth` databases 
 ## Before the sandbox stops
 
 Each machine that will run the drill, which is each engineer's laptop and the demo machine, runs `uv run redeploy-check record` once, because the drill reads the `output/redeploy_check.json` it saves there. Each time, it logs a run and registers a new version of the `redeploy-check` model, so a second engineer's run changes nothing the first relies on. Reset deletes the recorded run and model, so after a Reset, run it again before the next drill.
+
+To check that the MLflow server can be rebuilt from the repository alone (#26), run `uv run redeploy-check record`, then `./deploy.sh <bucket>` from `mlflow-server/` in Git Bash, then `uv run redeploy-check verify` and `uv run log-test-run`. On 29 Nov 2026 this deployed a new bundle with health Green, `verify` found the recorded run and model version unchanged with matching predictions, and `log-test-run` logged a run. Never terminate or recreate the environment for this check.
 
 ## Restart drill
 
