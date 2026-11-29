@@ -162,3 +162,64 @@ def test_snapshot_stops_when_a_reader_sees_a_value_that_is_back_to_normal_afterw
     assert rows["order_value"].astype(float).tolist() == [5.0]
     assert "row_checksum" not in rows.columns
     assert counts == {"excluded_date_rows": 1, "excluded_late_rows": 0}
+
+
+def test_saved_training_rows_match_a_fresh_read_and_follow_database_changes(
+    database, write_batch, tmp_path
+):
+    import pandas as pd
+
+    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+
+    _load_two_orders(database, write_batch)
+    fresh, fresh_counts = read_training_snapshot(database)
+    first, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert first.attrs["source"] == "database"
+
+    saved, saved_counts = read_training_snapshot(database, cache_dir=tmp_path)
+    assert saved.attrs["source"] == "local copy"
+    pd.testing.assert_frame_equal(saved, fresh)
+    assert saved_counts == fresh_counts
+
+    # A later change must not be hidden by the saved copy, even with equal counts.
+    with database.begin() as writer:
+        writer.exec_driver_sql(
+            "UPDATE labels SET is_fraud = 1 WHERE order_id = 'train'"
+        )
+    changed, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert changed.attrs["source"] == "database"
+    assert changed["is_fraud"].tolist() == [1]
+    again, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert again.attrs["source"] == "local copy"
+    assert again["is_fraud"].tolist() == [1]
+
+
+def test_a_saved_copy_is_not_used_after_one_order_value_changes_with_equal_counts(
+    database, write_batch, tmp_path
+):
+    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+
+    _load_two_orders(database, write_batch)
+    read_training_snapshot(database, cache_dir=tmp_path)
+    saved, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert saved.attrs["source"] == "local copy"
+
+    with database.begin() as writer:
+        writer.exec_driver_sql(
+            "UPDATE orders SET order_value = 99 WHERE order_id = 'train'"
+        )
+    rows, _ = read_training_snapshot(database, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "database"
+    assert rows["order_value"].astype(float).tolist() == [99.0]
+    assert (
+        len(rows) == len(saved)
+        and rows["is_fraud"].tolist() == saved["is_fraud"].tolist()
+    )
+
+
+def test_the_row_checksum_covers_every_column_the_training_reads():
+    from mlops_fraud_prediction_ca1 import rds_reads
+
+    for column in rds_reads._TRAINING_COLUMNS:
+        assert f".{column}, '~'" in rds_reads._ROW_CHECKSUM
+        assert column in rds_reads._CHECKED_QUERY

@@ -209,3 +209,63 @@ def test_snapshot_stops_when_the_rows_read_do_not_match_the_summary():
         rds_reads.read_training_snapshot(SnapshotEngine((4, 7, 1, 123456, 4)))
     with pytest.raises(ValueError, match="changed while they were read"):
         rds_reads.read_training_snapshot(SnapshotEngine((3, 7, 5, 123456, 4)))
+
+
+def _reads(engine):
+    return [step for step, _ in engine.log].count("read")
+
+
+def test_the_saved_rows_are_used_only_for_the_summary_they_were_saved_for(tmp_path):
+    first = SnapshotEngine(SUMMARY)
+    rows, _ = rds_reads.read_training_snapshot(first, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "database" and _reads(first) > 0
+
+    again = SnapshotEngine(SUMMARY)
+    cached, counts = rds_reads.read_training_snapshot(again, cache_dir=tmp_path)
+    assert cached.attrs["source"] == "local copy"
+    assert _reads(again) == 0
+    pd.testing.assert_frame_equal(cached, rows, check_like=False)
+    assert counts == {"excluded_date_rows": 7, "excluded_late_rows": 4}
+
+    # The database now holds different rows: same count and fraud, other checksum.
+    moved = (3, 7, 1, 123999, 4)
+    changed = [r[:4] + (r[4] + (543 if r[1] == "b" else 0),) for r in SNAPSHOT_ROWS]
+    other = SnapshotEngine(moved, changed)
+    fresh, _ = rds_reads.read_training_snapshot(other, cache_dir=tmp_path)
+    assert fresh.attrs["source"] == "database" and _reads(other) > 0
+
+    # The copy was saved again for the new summary, and the old summary no longer hits.
+    old_again = SnapshotEngine(SUMMARY)
+    rds_reads.read_training_snapshot(old_again, cache_dir=tmp_path)
+    assert _reads(old_again) > 0
+
+
+def test_a_damaged_saved_copy_is_ignored(tmp_path):
+    rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY), cache_dir=tmp_path)
+    with (tmp_path / "training_rows.pkl").open("ab") as file:
+        file.write(b"damage")
+
+    engine = SnapshotEngine(SUMMARY)
+    rows, _ = rds_reads.read_training_snapshot(engine, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "database" and _reads(engine) > 0
+
+
+def test_a_saved_copy_that_does_not_match_its_summary_is_cleared_and_read_again(
+    tmp_path,
+):
+    policy = rds_reads.load_policy()
+    key = rds_reads._cache_key(SUMMARY, policy.train_start, policy.validation_start)
+    short = pd.DataFrame(SNAPSHOT_ROWS[:2], columns=SNAPSHOT_COLUMNS).drop(
+        columns="row_checksum"
+    )
+    rds_reads._write_cache(tmp_path, key, short)
+
+    engine = SnapshotEngine(SUMMARY)
+    rows, _ = rds_reads.read_training_snapshot(engine, cache_dir=tmp_path)
+    assert len(rows) == 3 and rows.attrs["source"] == "database"
+    assert _reads(engine) > 0
+
+
+def test_no_folder_means_no_saved_copy(tmp_path):
+    rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY))
+    assert list(tmp_path.iterdir()) == []

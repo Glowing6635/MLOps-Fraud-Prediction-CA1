@@ -22,12 +22,14 @@ loaded, and running the command again is safe: it adds no rows and logs new runs
 
 import argparse
 import logging
+import os
 import sys
 import time
 import uuid
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import mlflow
@@ -62,6 +64,16 @@ _COMMAND_LIMIT = 180
 # downloader's default of about 4 x 30 s plus 17 s, so the run stops well within its limit.
 _DOWNLOAD_TIMEOUT = 10
 _TABLES = ("batches", "customers", "orders", "labels")
+# Where the last full read of the training rows is kept (D27-02). The folder is under
+# output/, which git ignores. TRAINING_CACHE_DIR names another folder, or "off".
+_DEFAULT_CACHE_DIR = Path(__file__).resolve().parents[2] / "output" / "training-cache"
+
+
+def _training_cache_dir() -> Path | None:
+    value = (os.environ.get("TRAINING_CACHE_DIR") or "").strip()
+    if value.lower() == "off":
+        return None
+    return Path(value) if value else _DEFAULT_CACHE_DIR
 
 
 def _csv_url(value: str) -> str:
@@ -135,10 +147,15 @@ def _run(
         load_batch(engine, batch)
     # The two reads are independent, and each waits mostly on the network.
     with _stage("Read training data"), ThreadPoolExecutor(2) as pool:
-        training_read = pool.submit(read_training_snapshot, engine)
+        training_read = pool.submit(
+            read_training_snapshot, engine, cache_dir=_training_cache_dir()
+        )
         validation_read = pool.submit(_labelled_orders, engine, "validation")
         train_snapshot = training_read.result()
         validation_rows = validation_read.result()
+    source = train_snapshot[0].attrs.get("source")
+    if source:
+        sys.stdout.write(f"Training rows from the {source}\n")
     with _stage("Train and log"):
         champion_run_id, champion_model = _load_champion(settings)
         inputs = team_evaluation_inputs(

@@ -15,8 +15,13 @@ Every read applies the holdout setting through `splitting.sql_date_predicate`
 are returned; the original `raw_` values stay in the database for audits.
 """
 
+import hashlib
+import json
+import os
+import pickle
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
@@ -203,8 +208,81 @@ def _summary(connection, predicate: str, parameters: tuple, validation_start: st
     return tuple(int(value) for value in row)
 
 
+_CACHE_VERSION = 1
+# The columns the training reads, which the row checksum covers and a saved copy must hold.
+_TRAINING_COLUMNS = [
+    "country_code",
+    "order_id",
+    "batch_id",
+    "collect_type",
+    "payment_method",
+    "order_value",
+    "num_items_ordered",
+    "order_date",
+    "customer_id",
+    "is_fraud",
+]
+_CACHE_ROWS = "training_rows.pkl"
+_CACHE_META = "training_rows.json"
+
+
+def _cache_key(summary: tuple, start: date, end: date) -> dict:
+    return {
+        "version": _CACHE_VERSION,
+        "window": [start.isoformat(), end.isoformat()],
+        "columns": _TRAINING_COLUMNS,
+        "rows": summary[0],
+        "fraud": summary[2],
+        "checksum": summary[3],
+    }
+
+
+def _read_cache(directory: Path, key: dict) -> pd.DataFrame | None:
+    """The saved training rows, only when they were saved for exactly this `key`."""
+    try:
+        meta = json.loads((directory / _CACHE_META).read_text(encoding="utf-8"))
+        data = (directory / _CACHE_ROWS).read_bytes()
+        if (
+            meta.get("key") != key
+            or meta.get("sha256") != hashlib.sha256(data).hexdigest()
+        ):
+            return None
+        rows = pickle.loads(data)
+    except (OSError, ValueError, EOFError, pickle.UnpicklingError, AttributeError):
+        return None
+    return rows if isinstance(rows, pd.DataFrame) else None
+
+
+def _write_cache(directory: Path, key: dict, rows: pd.DataFrame) -> None:
+    """Save the rows and their key. A failure to save never fails the batch."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        data = pickle.dumps(rows, protocol=pickle.HIGHEST_PROTOCOL)
+        meta = {"key": key, "sha256": hashlib.sha256(data).hexdigest()}
+        for name, content in (
+            (_CACHE_ROWS, data),
+            (_CACHE_META, json.dumps(meta).encode("utf-8")),
+        ):
+            temporary = directory / f"{name}.tmp"
+            temporary.write_bytes(content)
+            os.replace(temporary, directory / name)
+    except OSError:
+        return
+
+
+def _clear_cache(directory: Path) -> None:
+    for name in (_CACHE_META, _CACHE_ROWS):
+        try:
+            (directory / name).unlink()
+        except OSError:
+            continue
+
+
 def read_training_snapshot(
-    engine: Engine, *, include_customers: bool = False
+    engine: Engine,
+    *,
+    include_customers: bool = False,
+    cache_dir: Path | None = None,
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Read training rows and aggregate date exclusions as of one database state.
 
@@ -217,10 +295,18 @@ def read_training_snapshot(
     If the count, the fraud count or the checksum differs, a load or an edit changed
     the rows while they were read, and the read stops. A checksum is a 32-bit hash
     per row, so a change that leaves it equal would not show, which is very unlikely.
+
+    With `cache_dir`, the rows of the last full read are kept there. When a saved copy
+    exists, the snapshot summary is taken first, and the copy is used only if it was
+    saved for exactly that summary, so no row is downloaded. Otherwise the rows are
+    read as above and saved. `rows.attrs["source"]` says which happened.
     """
     predicate, parameters = sql_date_predicate(purpose="train")
     policy = load_policy()
     validation_start = policy.validation_start.isoformat()
+    use_cache = cache_dir is not None and not include_customers
+    saved = use_cache and (cache_dir / _CACHE_META).exists()
+    source = "database"
     with engine.connect() as conn:
         conn.execution_options(isolation_level="REPEATABLE READ")
         with conn.begin():
@@ -229,28 +315,57 @@ def read_training_snapshot(
                 rows = _read(conn, predicate, parameters, include_customers=True)
                 before = _summary(conn, predicate, parameters, validation_start)
             else:
-                with ThreadPoolExecutor(1) as pool:
-                    pending = pool.submit(
-                        read_in_parallel,
-                        engine,
-                        predicate,
-                        parameters,
-                        policy.train_start,
-                        policy.validation_start,
-                        checksum=True,
-                    )
+                read_all = partial(
+                    read_in_parallel,
+                    engine,
+                    predicate,
+                    parameters,
+                    policy.train_start,
+                    policy.validation_start,
+                    checksum=True,
+                )
+                rows = None
+                if saved:
                     before = _summary(conn, predicate, parameters, validation_start)
-                    rows = pending.result()
+                    key = _cache_key(
+                        before, policy.train_start, policy.validation_start
+                    )
+                    rows = _read_cache(cache_dir, key)
+                    if rows is not None:
+                        source = "local copy"
+                    else:
+                        rows = read_all()
+                else:
+                    with ThreadPoolExecutor(1) as pool:
+                        pending = pool.submit(read_all)
+                        before = _summary(conn, predicate, parameters, validation_start)
+                        rows = pending.result()
     in_window, excluded, fraud, fingerprint, late = before
     if not include_customers:
-        read_checksum = int(rows["row_checksum"].sum())
-        rows = rows.drop(columns="row_checksum")
+        if source == "database":
+            read_checksum = int(rows["row_checksum"].sum())
+            rows = rows.drop(columns="row_checksum")
+            matches = fingerprint == read_checksum
+        else:
+            matches = True
         if (
-            in_window != len(rows)
+            not matches
+            or in_window != len(rows)
             or fraud != int(rows["is_fraud"].sum())
-            or fingerprint != read_checksum
         ):
+            if source == "local copy":
+                _clear_cache(cache_dir)
+                return read_training_snapshot(
+                    engine, include_customers=False, cache_dir=cache_dir
+                )
             raise ValueError(
                 "The training rows changed while they were read. Run the batch again."
             )
+        if source == "database" and use_cache:
+            _write_cache(
+                cache_dir,
+                _cache_key(before, policy.train_start, policy.validation_start),
+                rows,
+            )
+    rows.attrs["source"] = source
     return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}
