@@ -111,15 +111,9 @@ def _slice_table(name, values, fraud, selected, caught) -> pd.DataFrame:
     return table.sort_values("orders", ascending=False, ignore_index=True)
 
 
-def log_diagnostics(diagnostics: Diagnostics) -> None:
-    """Log the tables to the active MLflow run, as table artifacts under `diagnostics/`.
-
-    Each file has the content and path `mlflow.log_table` would give it, and the run gets
-    the same `mlflow.loggedTables` tag. They are uploaded together, since one
-    `log_table` call costs several round trips to the server and the team server is far
-    from some laptops (D27-01).
-    """
-    import mlflow
+def write_diagnostics(diagnostics: Diagnostics, folder: Path) -> dict[str, str]:
+    """Write the tables under `diagnostics/` in `folder`, as `log_diagnostics` uploads
+    them, and return the tags the run gets with them."""
     from mlflow.utils.mlflow_tags import MLFLOW_LOGGED_ARTIFACTS
 
     tables = {
@@ -130,16 +124,29 @@ def log_diagnostics(diagnostics: Diagnostics) -> None:
             for name, table in diagnostics.slices.items()
         },
     }
+    for path, table in tables.items():
+        target = Path(folder, path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        table.to_json(target, orient="split", index=False, date_format="iso")
+    return {
+        MLFLOW_LOGGED_ARTIFACTS: json.dumps(
+            [{"path": path, "type": "table"} for path in tables]
+        ),
+        "order_value_bands": ", ".join(ORDER_VALUE_BANDS) + " (lower bound included)",
+    }
+
+
+def log_diagnostics(diagnostics: Diagnostics) -> None:
+    """Log the tables to the active MLflow run, as table artifacts under `diagnostics/`.
+
+    Each file has the content and path `mlflow.log_table` would give it, and the run gets
+    the same `mlflow.loggedTables` tag. They are uploaded together, since one
+    `log_table` call costs several round trips to the server and the team server is far
+    from some laptops (D27-01).
+    """
+    import mlflow
+
     with tempfile.TemporaryDirectory() as folder:
-        for path, table in tables.items():
-            target = Path(folder, path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            table.to_json(target, orient="split", index=False, date_format="iso")
+        tags = write_diagnostics(diagnostics, Path(folder))
         mlflow.log_artifacts(folder)
-    mlflow.set_tag(
-        MLFLOW_LOGGED_ARTIFACTS,
-        json.dumps([{"path": path, "type": "table"} for path in tables]),
-    )
-    mlflow.set_tag(
-        "order_value_bands", ", ".join(ORDER_VALUE_BANDS) + " (lower bound included)"
-    )
+    mlflow.set_tags(tags)

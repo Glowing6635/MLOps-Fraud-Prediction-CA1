@@ -61,6 +61,7 @@ from mlops_fraud_prediction_ca1.diagnostics import (
     build_diagnostics,
     log_diagnostics,
 )
+from mlops_fraud_prediction_ca1.fast_logging import log_run_together
 from mlops_fraud_prediction_ca1.feature_pipeline import FEATURE_GROUPS, build_pipeline
 from mlops_fraud_prediction_ca1.leakage import (
     ASSUMED_LABEL_DELAY_DAYS,
@@ -393,6 +394,7 @@ def train(
     history: bool = False,
     country_input: bool = False,
     recency_half_life_days: float | None = None,
+    upload_together: bool = False,
 ) -> tuple[str, FitResult]:
     """Run `fit_and_score` and log the run to MLflow; return the run ID and the result.
 
@@ -479,45 +481,58 @@ def train(
         )
     metrics |= extra
 
+    run_params = {
+        **model_params,
+        "model_class": type(estimator).__name__,
+        "k": k,
+        "seed": seed,
+        "exploratory": exploratory,
+        "history_features": history,
+        "country_input": country_input,
+        "recency_half_life_days": recency_half_life_days,
+        "label_delay_days": ASSUMED_LABEL_DELAY_DAYS,
+        "cleaning_policy_version": CLEANING_POLICY_VERSION,
+        **{name: getattr(policy, name).isoformat() for name in _CUTOFFS},
+        **data,
+    }
+    run_tags = {
+        **(tags or {}),
+        "git_commit": _git("rev-parse", "HEAD"),
+        "git_dirty": dirty,
+        # CI runners and new laptops often have no git identity.
+        "author": _git("config", "--default", "unknown", "user.name"),
+    }
+    # An undefined ratio (no order selected, or no fraud) is left out, not logged as 0.
+    run_metrics = {name: value for name, value in metrics.items() if value is not None}
     with mlflow.start_run(nested=True) as run:
-        mlflow.log_params(
-            {
-                **model_params,
-                "model_class": type(estimator).__name__,
-                "k": k,
-                "seed": seed,
-                "exploratory": exploratory,
-                "history_features": history,
-                "country_input": country_input,
-                "recency_half_life_days": recency_half_life_days,
-                "label_delay_days": ASSUMED_LABEL_DELAY_DAYS,
-                "cleaning_policy_version": CLEANING_POLICY_VERSION,
-                **{name: getattr(policy, name).isoformat() for name in _CUTOFFS},
-                **data,
-            }
-        )
-        mlflow.set_tags(
-            {
-                **(tags or {}),
-                "git_commit": _git("rev-parse", "HEAD"),
-                "git_dirty": dirty,
-                # CI runners and new laptops often have no git identity.
-                "author": _git("config", "--default", "unknown", "user.name"),
-            }
-        )
-        log_diagnostics(result.diagnostics)
-        # Log the metrics after the model: MLflow copies every metric already on the
-        # run to the logged model with one request each, which is slow on a distant server.
-        mlflow.sklearn.log_model(
-            result.model,
-            name="model",
-            skops_trusted_types=trusted,
-            pip_requirements=reqs,
-        )
-        # An undefined ratio (no order selected, or no fraud) is left out, not logged as 0.
-        mlflow.log_metrics(
-            {name: value for name, value in metrics.items() if value is not None}
-        )
+        if upload_together:
+            log_run_together(
+                run,
+                params=run_params,
+                tags=run_tags,
+                metrics=run_metrics,
+                diagnostics=result.diagnostics,
+                save_model=lambda target: mlflow.sklearn.save_model(
+                    result.model,
+                    target,
+                    skops_trusted_types=trusted,
+                    pip_requirements=reqs,
+                ),
+            )
+        else:
+            mlflow.log_params(run_params)
+            mlflow.set_tags(run_tags)
+            log_diagnostics(result.diagnostics)
+            # Log the metrics after the model: MLflow copies every metric already on
+            # the run to the logged model with one request each, which is slow on a
+            # distant server.
+            mlflow.sklearn.log_model(
+                result.model,
+                name="model",
+                skops_trusted_types=trusted,
+                pip_requirements=reqs,
+            )
+            mlflow.log_metrics(run_metrics)
     return run.info.run_id, result
 
 

@@ -35,7 +35,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03, D22-04 |
-| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02, D27-03, D27-04 |
+| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02, D27-03, D27-04, D27-05 |
 | Final test-window evaluation | D23-01 |
 
 ## Handover check
@@ -489,7 +489,7 @@ not met.
 - The registered champion model is kept in the same folder. The alias is always read from the server, and the copy is only used when its version, source and run match what the alias points at now and its files match the digest saved with it. A registered version never changes, so the copy can't go stale, and a problem with it just means a normal download. The batch prints whether the champion came from the server or the local copy.
 - `uv run warm-cache` fills all of these before a batch and prints where each one came from. A new laptop or an emptied folder then doesn't need a slow first batch. Run it again whenever a batch says it read from the database.
 - Reason: the training window is frozen under D6-01, so almost every run reads the same 721,353 rows. On a slow route to us-east-1 that read took 35.6 to 208.6 s against a 15 s budget, and a cold read took 96.5 to 151.9 s in the timed runs on 29 Nov. The summary is one aggregate query, which took 21 to 31 s. Loading the champion took 13 s for 11 requests, since each request to the team server took 0.5 to 1.2 s from this laptop.
-- Limit: the copy is checked against the database, not against tampering. Anyone who can write to the folder could change a value and its saved checksum, and the files are pickles, which run code when they load, so the folder must stay local and private. A batch whose rows fall inside the training window changes its summary, so that run reads from the database again. The copy also can't help the train and log stage, which took 87 to 176.5 s on the slow route.
+- Limit: the copy is checked against the database, not against tampering. Anyone who can write to the folder could change a value and its saved checksum, and the row copies are pickles, which run code when they load, so the folder must stay local and private. A batch whose rows fall inside the training window changes its summary, so that run reads from the database again. The copy also can't help the train and log stage, which took 87 to 176.5 s on the slow route.
 - Tried and not adopted: more reader connections. Reading the training window took 131.7 s with 8 connections, 147.2 s with 16 and 71.4 s with 32 on the same evening. The numbers are too uneven to rely on, and the instance allows only 61 connections, with 17 already in use, so 32 readers could starve the other engineers' work. The reader count stays at 8.
 
 ## D27-04: The candidates are trained and logged at the same time when MLflow is a server
@@ -498,6 +498,13 @@ not met.
 - Decision: when MLflow is a server over the network, `retrain` trains and logs the manifest's candidates at the same time, one thread each, and collects their results in manifest order. A local store trains them one after another. MLflow keeps the active run for each thread. A candidate that fails while the others run gets one more try on its own, so a clash over a shared resource doesn't fail the batch. A failure still doesn't stop the other candidates.
 - Reason: in the timed runs on 29 Nov each candidate took 27 to 35 s from start to end, and fitting was only 3.5 to 8.0 s of that, since the rest was MLflow calls over a slow route. Running them at the same time brought the stage down from 124 to 132 s to 87 to 100 s.
 - Limit: the cold audit found that two `log_model` calls at once can fail on a local file store, so a local store runs them one after another. The parallel path has only been timed against the team server, where it finished every time in three timed runs. A failed first try can also leave a failed run with the same `etl_run_id`, so the run count for that batch can then be higher than the number of candidates.
+
+## D27-05: A run's files and values are sent to the team server at the same time
+
+- Recorded: 2026-11-30. Owner: Glowing6635. Affected PBIs: #27. Status: on the training cache branch after D27-04.
+- Decision: when MLflow is a server over the network, `train` sends a candidate's parameters and tags in one request, uploads every file of the diagnostics and of the saved model at the same time, and sends the metrics and the diagnostics tags in one last request. The model is saved as the run's `model/` folder, so `runs:/<run id>/model` still loads it, but the run has no separate logged model object. A local store logs the way it did before.
+- Reason: the trace of a batch on 29 Nov showed 71 requests to the team server, and each took 0.5 to 1.2 s from this laptop. A candidate's run made about 35 of them one after another, and now it makes about 5 rounds. A slower network makes every request cost more, so fewer rounds help more there.
+- Limit: one connection uploaded the 1 MB boosted-trees model at about 0.6 Mbit/s, so that one file can still take about 14 s. Batch candidates are not registered, so nothing else needs the logged model object, but the MLflow models page no longer lists them.
 
 ## D26-01 — Apply and verify the deployment settings before rollout
 

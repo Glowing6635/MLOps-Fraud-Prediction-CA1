@@ -170,7 +170,7 @@ def retrain(
         name = f"{spec.name}-{batch_id}-{etl_run_id}"
         try:
             estimator = spec.build().set_params(**spec.params)
-            extra_train_kwargs = {}
+            extra_train_kwargs = {"upload_together": True} if parallel else {}
             if spec.history:
                 extra_train_kwargs["history"] = True
             if spec.country_input:
