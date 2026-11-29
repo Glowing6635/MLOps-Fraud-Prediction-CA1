@@ -18,6 +18,12 @@ DISPOSABLE_PREFIX = "/mlflow-p26-rehearsal/"
 DB_CLIENT_SG = "sg-0123456789abcdef0"
 VPC_ID = "vpc-0123456789abcdef0"
 SUBNET_IDS = "subnet-abcdef01,subnet-0123456789abcdef0"
+UNOFFERED_SUBNET = "subnet-fedcba98"
+OFFERED_ZONES = f"{REGION}a {REGION}b {REGION}c"
+SUBNET_ROWS = (
+    f"subnet-abcdef01 {REGION}a {UNOFFERED_SUBNET} {REGION}d "
+    f"subnet-0123456789abcdef0 {REGION}b"
+)
 ARTIFACT_URI = "s3://p26-fixture-bucket/rehearsal/artifacts"
 NAMESPACE = "aws:elasticbeanstalk:application:environmentsecrets"
 
@@ -39,12 +45,21 @@ case "$1 $2" in
         printf '%s\\r\\n' "${{FIXTURE_VPC-{VPC_ID}}}"
         exit "${{FIXTURE_VPC_EXIT:-0}}"
         ;;
+    'ec2 describe-instance-type-offerings')
+        [[ "$*" == "ec2 describe-instance-type-offerings --region {REGION} --location-type availability-zone --filters Name=instance-type,Values=t3.small --query InstanceTypeOfferings[].[Location] --output text" ]]
+        if [[ -v FIXTURE_ZONES ]]; then
+            printf '%s' "$FIXTURE_ZONES"
+        else
+            printf '%s\\r\\n' {OFFERED_ZONES}
+        fi
+        exit "${{FIXTURE_ZONES_EXIT:-0}}"
+        ;;
     'ec2 describe-subnets')
-        [[ "$*" == "ec2 describe-subnets --region {REGION} --filters Name=vpc-id,Values={VPC_ID} Name=default-for-az,Values=true Name=state,Values=available --query Subnets[].[SubnetId] --output text" ]]
+        [[ "$*" == "ec2 describe-subnets --region {REGION} --filters Name=vpc-id,Values={VPC_ID} Name=default-for-az,Values=true Name=state,Values=available --query Subnets[].[SubnetId,AvailabilityZone] --output text" ]]
         if [[ -v FIXTURE_SUBNETS ]]; then
             printf '%s' "$FIXTURE_SUBNETS"
         else
-            printf '%s\\r\\n' {SUBNET_IDS.replace(",", " ")}
+            printf '%s\\t%s\\r\\n' {SUBNET_ROWS}
         fi
         exit "${{FIXTURE_SUBNETS_EXIT:-0}}"
         ;;
@@ -143,6 +158,16 @@ def test_create_passes_exact_parameter_arns_and_attaches_database_group(
     assert not list((tmp_path / ".elasticbeanstalk/saved_configs").iterdir())
 
 
+def test_create_drops_subnets_in_zones_without_the_instance_type(run_deploy, tmp_path):
+    result = run_deploy(create_only=True)
+
+    assert result.returncode == 0, result.stderr
+    config = yaml.safe_load((tmp_path / "captured.yml").read_text(encoding="utf-8"))
+    subnets = config["OptionSettings"]["aws:ec2:vpc"]["Subnets"].split(",")
+    assert UNOFFERED_SUBNET not in subnets
+    assert subnets == SUBNET_IDS.split(",")
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
@@ -159,7 +184,18 @@ def test_create_passes_exact_parameter_arns_and_attaches_database_group(
         ),
         ({"FIXTURE_SUBNETS": ""}, "Could not find available default-for-AZ subnets"),
         ({"FIXTURE_SUBNETS": "None"}, "Invalid subnet ID"),
-        ({"FIXTURE_SUBNETS": "subnet-abcdef01\nInjected: true"}, "Invalid subnet ID"),
+        ({"FIXTURE_SUBNETS": "subnet-abcdef01"}, "Invalid subnet ID"),
+        (
+            {"FIXTURE_SUBNETS": f"subnet-abcdef01\t{REGION}a\nInjected: true"},
+            "Invalid subnet ID",
+        ),
+        ({"FIXTURE_ZONES_EXIT": "254"}, "Could not find availability zones"),
+        ({"FIXTURE_ZONES": ""}, "Could not find availability zones"),
+        ({"FIXTURE_ZONES": "None"}, "Invalid availability zone"),
+        (
+            {"FIXTURE_ZONES": f"{REGION}c\n"},
+            "No default-for-AZ subnet in the DB_CLIENT_SG VPC is in a zone offering",
+        ),
     ],
 )
 def test_create_cancels_when_client_network_cannot_be_verified(

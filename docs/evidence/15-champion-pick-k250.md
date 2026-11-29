@@ -1,10 +1,10 @@
-# Champion Pick Rerun Evidence (PBI #15, K = 250)
+# Champion pick rerun at K = 250 (#15)
 
-- **Date (UTC):** 2026-11-26T11:22Z
-- **Command:** `uv run champion-pick --k 250` (read-only)
-- **Target MLflow:** team MLflow server (`laneA-live`, experiment ID `2`)
+- **Date:** 26 November 2026, 11:22 UTC
+- **Command:** `uv run champion-pick --k 250`, read-only
+- **MLflow:** the team MLflow server, experiment `laneA-live`, ID `2`
 
-## Verbatim Output
+## Output, as printed
 
 ```text
 | Rank | Run | Fraud caught at K | Fraud catchable at K | Average precision | Saved model size (harness) | Top two by rank |
@@ -23,10 +23,21 @@ challenger (rank 3) artifact: models:/m-2f7ebb90292f405c9482ef5e6e0bd90a (artifa
 Comparison ID: 81dbb7f314e29c815c09a468c85f32a8f3079a452f6d9aa5f75614f7c85eb965
 ```
 
-## `< 50 MB` (`< 50,000,000 bytes`) Check
+## The 50 MB check
 
-- **Rank 1 (`HistGradientBoostingClassifier`, `9c3a59771cf8499d92972f5c7873e280`):** `1,032,734` bytes (harness) / `1,032,894` bytes (artifact) — **under 50,000,000 bytes** (elected `champion`).
-- **Rank 2 (`RandomForestClassifier`, `9a40f8f5e35a48ddb39a97f9f052dcad`):** `187,236,750` bytes (harness) — **exceeds 50,000,000 bytes** (`>50 MB`; passed over for registration under D15-03).
-- **Rank 3 (`ExtraTreesClassifier`, `8af9db9f95e543cfbfebdef82545322c`):** `23,109,033` bytes (harness) / `23,109,193` bytes (artifact) — **under 50,000,000 bytes** (elected `challenger` under D15-03).
+The limit is under 50,000,000 bytes.
 
-Under [D15-03](../decision-log.md#d15-03--register-the-best-two-ranked-models-within-50-mb), the two elected candidates (`champion` rank 1 and `challenger` rank 3) are both strictly under `50,000,000` bytes. By raw validation rank, the top two (`HistGradientBoostingClassifier` and `RandomForestClassifier`) do **not** both satisfy `< 50 MB`. This read-only run left the historical registry state in place. See the [29 November registry readback](15-registry-status-2026-11-29.md) for the later version and alias bindings.
+| Rank | Model | Harness size (bytes) | Artifact size (bytes) | Result |
+| --- | --- | ---: | ---: | --- |
+| 1 | HistGradientBoostingClassifier | 1,032,734 | 1,032,894 | **Under the limit.** Elected `champion`. |
+| 2 | RandomForestClassifier | 187,236,750 | Not shown | **Over the limit.** Passed over for registration. |
+| 3 | ExtraTreesClassifier | 23,109,033 | 23,109,193 | **Under the limit.** Elected `challenger`. |
+
+Under
+[the decision to register the best two within 50 MB](../decision-log.md#d15-03--register-the-best-two-ranked-models-within-50-mb),
+the two elected candidates, `champion` at rank 1 and `challenger` at rank 3,
+are both strictly under 50,000,000 bytes. By raw validation rank, the top two,
+`HistGradientBoostingClassifier` and `RandomForestClassifier`, don't both meet
+the limit. This read-only run left the registry as it was. The
+[29 November registry read](15-registry-status-2026-11-29.md) records the later
+versions and aliases.

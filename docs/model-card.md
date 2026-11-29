@@ -1,27 +1,30 @@
-# Champion fraud model card
+# Model card: fraud-candidate v7, the final candidate
 
-[PBI #35][35] · 29 November 2026 (UTC)
+Written for [#35][35] on 29 November 2026, UTC.
 
-SpiralSky selected the combined histogram gradient boosting candidate
-`fraud-candidate` v7 for final evaluation. Glowing6635 ran the team's
-one-shot evaluation. The original validation card and the joint model review
-record the selection history. [PR #166][166], [D22-04][combined], [PBI #23][23].
+SpiralSky selected the combined histogram gradient boosting candidate,
+`fraud-candidate` v7, for the final evaluation. Glowing6635 ran the team's
+one-time final evaluation. v7 has no registry alias, and `champion` is still on
+v5. The original validation card and the joint model review record how v7 was
+selected. See [PR #166][166], [the combined candidate decision][combined] and
+[#23][23].
 
 ## Intended use and evaluation period
 
-Rank SP-buy orders at placement for daily Trust & Safety review before
-shipping. Analysts investigate flags, determine whether fraud occurred and
-decide what action to take. The Product Owner assumes capacity for 250
-reviews per day across all countries. Actual analyst capacity remains
-unconfirmed. The 500/day cut tests sensitivity to that assumption.
-[D4-01][timing], [D5-01][capacity].
+The model ranks SP-buy orders when they are placed, for daily Trust & Safety
+review before shipping. Analysts investigate the flags, decide whether fraud
+happened, and decide what to do. The Product Owner assumes capacity for 250
+reviews a day across all countries. Real analyst capacity is unconfirmed, so
+the 500-a-day cut tests how much the result depends on that assumption. See
+[the order inputs at scoring time][timing] and [the top-K decision][capacity].
 
-The retrospective windows use order dates, with inclusive starts and
-exclusive ends. The saved fit used the training period before validation.
-The one-shot run scored that fit without refitting on validation data.
-Earlier exploratory analysis used the historical extract, including the
-final period. The frozen split governs formal model selection and scoring.
-[D6-01][split], [split policy][policy], [frozen settings][freeze].
+The windows look back in time and use order dates. Each start is included and
+each end excluded. The saved model was fitted on the training period before
+validation. The final evaluation scored that fit without refitting on
+validation data. Earlier exploratory analysis used the historical extract,
+including the final period. The frozen split governs formal model selection
+and scoring. See [the frozen windows decision][split], [the split
+settings][policy] and [the frozen settings][freeze].
 
 | Window | Start | End (exclusive) |
 | --- | --- | --- |
@@ -29,116 +32,114 @@ final period. The frozen split governs formal model selection and scoring.
 | Validation | 2023-03-27 | 2023-04-17 |
 | Final evaluation | 2023-04-17 | 2023-05-11 |
 
-The primary measure sums the labelled fraud orders caught in each date's
-top K. The maximum catchable sums the smaller of K and the labelled fraud
-count on each date. Precision is the fraction of flagged orders labelled
-fraud. Recall is the fraction of labelled fraud orders caught.
-[D5-01][capacity], [#23 output contract][output].
+The primary measure adds up the labelled fraud orders caught in each date's top
+K. The maximum catchable adds up, for each date, the smaller of K and that
+date's labelled fraud count. Precision is the share of flagged orders labelled
+fraud. Recall is the share of labelled fraud orders caught. See [the top-K
+decision][capacity] and [what the final test logs][output].
 
 ## Selection and freeze
 
-The training run `319d13f11eb246e5b5ff625589d356fd` produced artifact
-`models:/m-0fd928a247ea4369a3feb9d16215bbcd` at training commit
-`aeb5f6c31f90650c1f460f8e36a507da696e8893`. The combined recipe adds order
-country, training-only recency weights with a 14-day half-life, and customer
-history counts. On the same validation cohort, it caught 3,625 at K and
-5,933 at 2K, with average precision 0.5367. The country-plus-recency
-candidate caught 3,403 and 5,550, with average precision 0.4899. The team
-recorded a same-commit reproducibility check. At registration v7 had no
-alias. The registry review recorded v5 as `champion` and v6 as
-`challenger`. [D22-04][combined], [second model review][review].
+The v7 training run in MLflow records its model artifact and training commit.
+The combined recipe adds the order's country, recency weights with a 14-day
+half-life on training rows only, and customer history counts. On the same
+validation cohort, it caught 3,625 at K and 5,933 at 2K, with average precision
+0.5367. The country-plus-recency candidate caught 3,403 and 5,550, with average
+precision 0.4899. The team recorded a reproducibility check from the same
+commit. v7 had no alias when it was registered. The registry review recorded
+`champion` on v5 and `challenger` on v6. See [the combined candidate
+decision][combined] and [the second model review][review].
 
-The earlier #18 comparison on validation used v1. At 132 matched flags,
-v1 caught 102 labelled fraud orders and the proxy rule caught 73.
-That comparison helped document the method before final scoring.
-[#18 validation comparison][baseline].
+The earlier validation comparison for #18 used v1. At 132 matched flags, v1
+caught 102 labelled fraud orders and the proxy rule caught 73. That comparison
+helped document the method before final scoring. See [the #18 validation
+comparison][baseline].
 
-The settings freeze at [`e7fecbbb`][freeze] pins v7, `as_trained`,
-K = 250, X = SGD 13.36 and a loyalty threshold of two distinct orders on
-strictly earlier dates for the same country and customer. The freeze leaves
-ordinary holdout reads locked and final scoring disabled. The evaluation
-used scoring commit `34d1dbc8db282b3889a5bcdc2f693ced877842ea` as
-recorded in team MLflow run `181b8eb55a114c9a8138301b9ad155a4`. The run
-started at 15:57:34 UTC and finished at 16:01:57 UTC on 29 November 2026.
-[D18-01][loyalty], [D23-01][decision23], [PBI #23][23].
+The [settings freeze][freeze] pins v7, `as_trained`, K = 250, X = SGD 13.36,
+and a loyalty threshold of two distinct orders on strictly earlier dates for
+the same country and customer. The freeze leaves ordinary holdout reads locked
+and final scoring turned off. The evaluation ran from the scoring commit
+recorded in its team MLflow run. The run started at 15:57:34 UTC and finished
+at 16:01:57 UTC on 29 November 2026. See [the baseline rule
+decision][loyalty], [the final scoring decision][decision23] and [#23][23].
 
 ## Final evaluation
 
 The team MLflow run recorded 124,989 orders in the final window, of which
-15,584 were labelled fraud. The table totals flags and catches across the
-whole window. The rule flags orders above SGD 13.36 when account age is
-zero calendar days, capped at K per day. For the equal-workload comparison,
-the model takes exactly the number of orders that the capped rule flags on
-each date.
-[D18-02][matched], [D18-04][proxy], [#34 aggregate report][final-counts].
+15,584 were labelled fraud. The table totals flags and catches across the whole
+window. The rule flags orders above SGD 13.36 when the account is zero calendar
+days old, capped at K a day. For the equal-workload comparison, the model takes
+exactly as many orders as the capped rule flags on each date. See [matching
+flags per group][matched], [the proxy rule decision][proxy] and [the impact
+aggregates][final-counts].
 
 | Final evaluation selection | Total flags | Labelled fraud caught | Maximum catchable | Precision | Recall |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | v7 at K = 250/day | 6,000 | 3,199 | 6,000 | 53.3% | 20.5% |
 | v7 at 2K = 500/day | 12,000 | 5,829 | 11,973 | 48.6% | 37.4% |
-| Proxy rule capped at K daily | 154 | 91 | — | 59.1% | 0.58% |
-| v7 matched to each day's capped rule count | 154 | 112 | — | 72.7% | 0.72% |
+| Proxy rule capped at K daily | 154 | 91 | Not reported | 59.1% | 0.58% |
+| v7 matched to each day's capped rule count | 154 | 112 | Not reported | 72.7% | 0.72% |
 
-At the planning quota, v7 caught about one fifth of all labelled fraud.
-Doubling the quota caught 2,630 more, increasing recall to 37.4%
-(5,829 of 15,584) and lowering precision to 48.6% (5,829 of 12,000).
-Average precision was 0.412 across the ranked scores. It weights precision
-by the increase in recall at each score threshold.
-[#23 output contract][output].
+At the planning quota, v7 caught about a fifth of all labelled fraud. Doubling
+the quota caught 2,630 more. Recall rose to 37.4%, 5,829 of 15,584, and
+precision fell to 48.6%, 5,829 of 12,000. Average precision across the ranked
+scores was 0.412. It weights precision by the gain in recall at each score
+threshold. See [what the final test logs][output].
 
-At the rule's workload, v7 caught 21 more labelled fraud orders across
-the same 154 total flags. The 3,199 catches use the full daily model quota.
-D34-01 reads the matched differences in fraud exposure and distinct loyal
-customers wrongly flagged with paired 95% intervals. An interval that
-includes zero leaves a difference undemonstrated for that measure. Fraud
-exposure sums flagged fraud order value and excludes review costs. The
-count comparison leaves those impact measures open. Trust & Safety owns
-any operational switch. [D34-01][impact], [#34 aggregate report][final-counts].
+At the rule's workload, v7 caught 21 more labelled fraud orders across the same
+154 total flags. The 3,199 catches use the full daily model quota. [The
+criterion for reading the model-versus-rule result][impact] reads the matched
+differences in fraud exposure and in distinct loyal customers wrongly flagged,
+with paired 95% intervals. An interval that includes zero leaves that
+difference unproven for that measure. Fraud exposure adds up the value of
+flagged fraud orders and leaves out review costs. The count comparison leaves
+those impact measures open. Trust & Safety decides whether to switch anything
+in operation. See [the impact aggregates][final-counts].
 
 ## Limits and operating assumptions
 
 - **Feature timing and linkage.** The model assumes that collection type,
-  payment method, order value, item count and order country are available
-  as recorded at placement. Later order-value adjustments are possible.
-  Refund value is reserved for evaluation and seven unconfirmed non-key
-  customer fields are withheld. V7 uses counts from prior orders and delayed
-  labels. Customer linkage for unlabelled new orders remains unconfirmed.
-  The rule's account age and the impact comparison's loyalty definition
-  also depend on customer history and linkage.
-  [D4-01][timing], [D4-02][customer], [D4-03][linkage], [D18-01][loyalty],
-  [D22-01][history], [D22-04][combined].
-- **Label meaning, coverage and delay.** The #30 decision index points to
-  D4-04 and D4-05. The supplied label means fraud at 1 and non-fraud at 0.
-  An unmatched label leaves the order's status unknown. Review coverage,
-  finalization times and reversals remain unknown. A prior label can enter
-  the delayed history counts only if it is valid and available and the
-  prior order date plus the assumed 30 calendar days falls strictly before
-  the scoring date. Operations has yet to confirm that delay.
-  [#30 decision index][decisions], [D4-04][delay], [D4-05][labels].
-- **Baseline and capacity.** The rule uses the validation-tuned proxy X.
-  The deployed threshold and actual review capacity are unknown. The daily
-  K and twice-K results use the Product Owner's planning assumption. The
-  matched result uses the proxy's lower daily workload.
-  [D5-01][capacity], [D18-04][proxy].
-- **Batch rehearsal and timing.** Practice batches replay labelled data
-  after a historical-base rebuild. These runs provide evidence for batch
-  processing with supplied labels. Live order and label arrival remains
-  unmeasured. Published rehearsals with the combined candidate and baseline
-  logistic logged two models per batch. The assessed #25 branch specifies
-  one training snapshot for both fits and binds evaluation to the frozen
-  validation cohort. Recorded off-site durations ranged from 136.2 to
-  414.7 seconds. Three qualifying runs within 180 seconds on the demo
-  machine and network remain an open gate.
-  [PBI #24][24], [assessed #25 branch][assessed], [#27 timing budget][budget],
-  [release handover][handover].
-- **Operator and analyst work.** The batch command fetches and validates
-  three inputs, cleans and loads them, reads the labelled windows, trains
-  and logs candidates, and reports. An operator provisions the rehearsal
-  target, rebuilds it before each qualifying run, supplies the input links
-  and times invocation to exit. Analysts make fraud and order-action
-  decisions. Registry alias promotion and rollback require a separate
-  operator action.
-  [Batch runbook][batch], [D27-01][budget], [alias runbook][alias].
+  payment method, order value, item count and order country are available as
+  recorded when the order is placed. Order values may be adjusted later. Refund
+  value is kept for evaluation only, and seven unconfirmed customer fields that
+  aren't keys are withheld. v7 uses counts from earlier orders and delayed
+  labels. Whether new, unlabelled orders can be linked to customers is
+  unconfirmed. The rule's account age and the impact comparison's loyalty
+  definition also depend on customer history and linkage. See [order
+  inputs][timing], [customer timing gaps][customer], [customer
+  linkage][linkage], [the baseline rule decision][loyalty], [customer history
+  counts][history] and [the combined candidate][combined].
+- **Label meaning, coverage and delay.** The [decision index for #30][decisions]
+  points to the entries on [label delay][delay] and [label meaning][labels].
+  The supplied label means fraud at 1 and non-fraud at 0. An order with no
+  matching label has an unknown status. Review coverage, how long labels take
+  to become final, and reversals are unknown. An earlier label can enter the
+  delayed history counts only if it's valid and available, and the earlier
+  order's date plus the assumed 30 calendar days falls strictly before the
+  scoring date. Operations hasn't confirmed that delay yet.
+- **Baseline and capacity.** The rule uses the proxy X tuned on validation. The
+  deployed threshold and real review capacity are unknown. The K and 2K results
+  use the Product Owner's planning assumption. The matched result uses the
+  proxy's lower daily workload. See [the top-K decision][capacity] and [the
+  proxy rule decision][proxy].
+- **Batch rehearsal and timing.** Practice batches replay labelled data after
+  the historical base is rebuilt. These runs show that batches can be processed
+  with supplied labels. Live arrival of orders and labels hasn't been measured.
+  Published rehearsals with the combined candidate and the baseline logistic
+  model logged two models per batch. The [branch assessed for #25][assessed]
+  uses one training snapshot for both fits and ties evaluation to the frozen
+  validation cohort. Recorded durations away from the demo site ranged from
+  136.2 to 414.7 seconds. Three qualifying runs within 180 seconds on the demo
+  machine and network are still an open gate. See [#24][24], [the timing
+  budget][budget] and [the release handover][handover].
+- **Operator and analyst work.** The batch command fetches and checks three
+  inputs, cleans and loads them, reads the labelled windows, trains and logs
+  candidates, and reports. An operator sets up the rehearsal target, rebuilds it
+  before each qualifying run, supplies the input links, and times the run from
+  start to exit. Analysts make the decisions on fraud and on what to do with
+  orders. Moving or rolling back a registry alias is a separate operator
+  action. See [the batch runbook][batch], [the timing budget][budget] and [the
+  alias runbook][alias].
 
 [23]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/23
 [24]: https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/issues/24
