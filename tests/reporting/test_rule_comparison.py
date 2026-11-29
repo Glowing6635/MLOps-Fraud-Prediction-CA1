@@ -4,7 +4,7 @@ import unittest
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.rule_comparison import (
+from mlops_fraud_prediction_ca1.reporting.rule_comparison import (
     compare,
     cut_rule_flags,
     format_comparison,

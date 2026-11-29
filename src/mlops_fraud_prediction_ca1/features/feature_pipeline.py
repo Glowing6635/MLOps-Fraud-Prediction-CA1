@@ -10,7 +10,11 @@ same steps to new rows when a registered version is loaded. Steps that learn any
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.pipeline import Pipeline
 
-from .skew_outliers import SUFFIX, TRANSFORMED_FEATURES, transform_skewed_features
+from mlops_fraud_prediction_ca1.features.skew_outliers import (
+    SUFFIX,
+    TRANSFORMED_FEATURES,
+    transform_skewed_features,
+)
 
 # Feature groups compared on the primary measure (decision D16-02).
 FEATURE_GROUPS: dict[str, str] = {

@@ -15,12 +15,23 @@ import pandas as pd
 from mlflow import MlflowClient, active_run, get_tracking_uri, set_tracking_uri
 from mlflow.exceptions import MlflowException
 
-from .champion import SIZE_NOTE_BYTES
-from .customer_history import HISTORY_COLUMNS
-from .models import baseline_model, boosted_trees_model
-from .rds_reads import read_release_snapshot, read_training_snapshot
-from .splitting import SplitPolicy, calendar_dates, require_release_policy, split_orders
-from .top_k import K
+from mlops_fraud_prediction_ca1.data.rds_reads import (
+    read_release_snapshot,
+    read_training_snapshot,
+)
+from mlops_fraud_prediction_ca1.features.customer_history import HISTORY_COLUMNS
+from mlops_fraud_prediction_ca1.modeling.champion import SIZE_NOTE_BYTES
+from mlops_fraud_prediction_ca1.modeling.models import (
+    baseline_model,
+    boosted_trees_model,
+)
+from mlops_fraud_prediction_ca1.modeling.splitting import (
+    SplitPolicy,
+    calendar_dates,
+    require_release_policy,
+    split_orders,
+)
+from mlops_fraud_prediction_ca1.modeling.top_k import K
 
 TRAIN_AND_LOG_SECONDS = 85
 MAX_ARTIFACT_BYTES = SIZE_NOTE_BYTES  # 50,000,000 bytes, as in D15-03
@@ -373,7 +384,7 @@ def run_release_mode(
 
 
 def main(argv=None) -> int:
-    from .config import create_db_engine, load_settings
+    from mlops_fraud_prediction_ca1.config import create_db_engine, load_settings
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch_id")
@@ -402,7 +413,7 @@ def main(argv=None) -> int:
     elif args.final_test_run_id is not None:
         parser.error("--final-test-run-id requires --mode release")
 
-    from .training import score_labelled_rows, train
+    from mlops_fraud_prediction_ca1.modeling.training import score_labelled_rows, train
 
     settings = load_settings()
     set_tracking_uri(settings.mlflow_tracking_uri)

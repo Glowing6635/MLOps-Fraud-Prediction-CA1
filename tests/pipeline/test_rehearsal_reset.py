@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from .rehearsal_reset import (
+from mlops_fraud_prediction_ca1.pipeline.rehearsal_reset import (
     RehearsalRefused,
     check_rehearsal_target,
     clear_experiment,
@@ -68,7 +68,10 @@ def test_rebuild_drops_recreates_and_loads_for_real(database, tmp_path):
     """Uses the real drop, create and load on a test MySQL (skipped without one)."""
     from sqlalchemy import text
 
-    from .rehearsal import build_valid_batch, write_batch
+    from mlops_fraud_prediction_ca1.pipeline.rehearsal import (
+        build_valid_batch,
+        write_batch,
+    )
 
     folder = write_batch(build_valid_batch("rehearsal_a"), tmp_path / "gen")
     for table in ("customers", "orders", "labels"):

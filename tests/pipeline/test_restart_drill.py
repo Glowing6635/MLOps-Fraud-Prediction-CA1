@@ -1,7 +1,7 @@
 import mlflow
 import pytest
 
-from mlops_fraud_prediction_ca1.restart_drill import (
+from mlops_fraud_prediction_ca1.pipeline.restart_drill import (
     RETRY_SECONDS,
     log_times,
     minutes,

@@ -28,13 +28,13 @@ import pandas as pd
 from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from mlops_fraud_prediction_ca1.batch_files import Batch, BatchError, read_batch
-from mlops_fraud_prediction_ca1.cleaning import clean_frame
 from mlops_fraud_prediction_ca1.config import (
     SettingError,
     create_db_engine,
     load_settings,
 )
+from mlops_fraud_prediction_ca1.data.batch_files import Batch, BatchError, read_batch
+from mlops_fraud_prediction_ca1.data.cleaning import clean_frame
 
 _LOGGER = logging.getLogger(__name__)
 # Order matters: labels refer to orders, and every table refers to batches.

@@ -11,9 +11,12 @@ import pandas as pd
 from mlflow import MlflowClient, get_registry_uri, get_tracking_uri
 from sklearn.utils.validation import check_is_fitted
 
-from .retrain import EvaluationInputs, team_evaluation_inputs
-from .splitting import split_orders
-from .training import ORDER_FEATURE_COLUMNS
+from mlops_fraud_prediction_ca1.modeling.retrain import (
+    EvaluationInputs,
+    team_evaluation_inputs,
+)
+from mlops_fraud_prediction_ca1.modeling.splitting import split_orders
+from mlops_fraud_prediction_ca1.modeling.training import ORDER_FEATURE_COLUMNS
 
 _ORDER_KEYS = ["country_code", "order_id"]
 _TEXT_COLUMNS = [*_ORDER_KEYS, "customer_id", "order_date"]

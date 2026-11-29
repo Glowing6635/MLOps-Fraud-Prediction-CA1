@@ -4,8 +4,11 @@ from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
-from .relationships import bidirectional_matches, link_orders_customers
-from .temporal import parse_dates
+from mlops_fraud_prediction_ca1.features.relationships import (
+    bidirectional_matches,
+    link_orders_customers,
+)
+from mlops_fraud_prediction_ca1.features.temporal import parse_dates
 
 DEFAULT_NUMERIC_COLUMNS = {
     "customers": (

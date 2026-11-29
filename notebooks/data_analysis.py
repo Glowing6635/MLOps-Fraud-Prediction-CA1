@@ -253,7 +253,7 @@ base_data_dir: Path = project_root / "data"
 # Import the package implementation directly so notebooks and later workflows share the same guarded loading contract.
 
 # %%
-from mlops_fraud_prediction_ca1.data import load_base_data
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data
 
 # %% [markdown]
 # ### 2.3 Load the tables and check their dimensions
@@ -308,7 +308,7 @@ dataset_dimensions: pd.DataFrame = pd.DataFrame(
 # The semantic-type audit pairs each column's inferred storage with its intended meaning. Storage alone does not establish validity: `object` can hold text or mixed Python types, date strings need explicit parsing, and numeric IDs must not be treated as measurements. The loader prevents mixed Boolean/string storage for `mobile_verified`; sections 3.3–3.4 inspect the original tokens; section 3.6 checks numeric validity.
 
 # %%
-from mlops_fraud_prediction_ca1.quality import quality_reports
+from mlops_fraud_prediction_ca1.reporting.quality import quality_reports
 
 datasets: dict[str, pd.DataFrame] = {
     "customers": customers,
@@ -449,8 +449,11 @@ for name, examples in duplicate_examples.items():
 # %%
 from html import escape
 
-from mlops_fraud_prediction_ca1.data import load_category_data
-from mlops_fraud_prediction_ca1.quality import CATEGORY_COLUMNS, raw_category_reports
+from mlops_fraud_prediction_ca1.data.base_data import load_category_data
+from mlops_fraud_prediction_ca1.reporting.quality import (
+    CATEGORY_COLUMNS,
+    raw_category_reports,
+)
 
 scoped_category_data = load_category_data(base_data_dir)
 raw_category_report = raw_category_reports(scoped_category_data)
@@ -679,7 +682,7 @@ display(
 # The summaries describe typical values, tails and skewness, alongside the IQR fences and flagged proportions. They help distinguish sparse or heavily skewed features from observations needing investigation. Zero and flagged percentages use each feature's finite observation count.
 
 # %%
-from mlops_fraud_prediction_ca1.numeric import profile_numeric_features
+from mlops_fraud_prediction_ca1.features.numeric import profile_numeric_features
 
 iqr_multiplier: float = 1.5
 numeric_features: dict[str, list[str]] = {
@@ -987,7 +990,7 @@ show_report(quality["class_balance"], "Class balance — raw label rows")
 # Check IDs alone and with `country_code`. `duplicate_rows` includes every row in a repeated-key group; `extra_key_rows` counts rows beyond one per key. `conflicting_keys` identifies keys with differing full records. Uniqueness refers to complete keys; null-key rows are disclosed separately.
 
 # %%
-from mlops_fraud_prediction_ca1.relationships import (
+from mlops_fraud_prediction_ca1.features.relationships import (
     bidirectional_matches,
     country_agreement,
     key_profile,
@@ -1112,7 +1115,7 @@ show_report(
 # Check refunds against order values, cancelled/refunded counts against total orders, negative numeric values, missing labels/customer links, and orders before the customer's first order. Each result gives flagged, evaluable and excluded counts with its counting unit. Numeric comparisons exclude missing, nonnumeric and infinite values. The date comparison uses safely linked unique orders and calendar days, so an order on the same day as a later first-order timestamp is not a false violation.
 
 # %%
-from mlops_fraud_prediction_ca1.logic import business_logic_report
+from mlops_fraud_prediction_ca1.reporting.logic import business_logic_report
 
 logic_evidence = business_logic_report(
     customers,
@@ -1144,7 +1147,7 @@ show_report(
 # Parse only the three observed explicit order-date formats and the specified customer timestamp shape. The summaries distinguish missing, unrecognized and invalid values, and count each recognized format. Ranges use valid parsed dates.
 
 # %%
-from mlops_fraud_prediction_ca1.temporal import (
+from mlops_fraud_prediction_ca1.features.temporal import (
     date_profile,
     fraud_rates,
     largest_weekly_change,
@@ -1502,7 +1505,7 @@ display(
 # The tables use the current reader scope. Locked reads flag the withheld test dates and scan only the contiguous pre-test prefix, without opening test rows. The full-history interpretation below records the earlier extract; it does not establish an untouched holdout, and its longer comparison window is unavailable in a locked rerun.
 
 # %%
-from mlops_fraud_prediction_ca1.temporal import (
+from mlops_fraud_prediction_ca1.features.temporal import (
     daily_order_counts,
     parse_dates,
     weekly_country_changes,
@@ -1638,7 +1641,7 @@ display(
 # For each customer field, the snapshot's anchor date and the order it describes are unknown. Earliest observed order dates and batch arrival order cannot resolve that question. The four 50-day fields are named separately below; their window endpoints and event timing need field-specific evidence, including for later orders. A check of `first_order_datetime` cannot validate the other customer columns.
 
 # %%
-from mlops_fraud_prediction_ca1.leakage import (
+from mlops_fraud_prediction_ca1.features.leakage import (
     ASSUMED_LABEL_DELAY_DAYS,
     ORDER_FEATURE_COLUMNS,
     availability_inventory,
@@ -1791,7 +1794,10 @@ show_report(
 # Policy `pbi12-v3` fixes known case/date/numeric representations, retains all rows and stores originals alongside cleaned values. Unseen categories, blank payments and missing customer dates remain unknown. `yes` and `on Delivery` remain unresolved; refunds never reject a row. Unknown counts below are cells, not distinct rows. See the [rule ledger and vocabulary sources](../docs/cleaning.md): the fixed engineering vocabulary reuses the disclosed historical #3 inventory, without learning from incoming batches. Learned transformations belong in #16, fitted on training rows.
 
 # %%
-from mlops_fraud_prediction_ca1.cleaning import CLEANING_POLICY_VERSION, clean_frame
+from mlops_fraud_prediction_ca1.data.cleaning import (
+    CLEANING_POLICY_VERSION,
+    clean_frame,
+)
 
 cleaning_inputs = dict(
     zip(

@@ -2,7 +2,7 @@ import hashlib
 
 import pytest
 
-from mlops_fraud_prediction_ca1.verify_registered_scores import main
+from mlops_fraud_prediction_ca1.modeling.verify_registered_scores import main
 
 HEADER = "country_code,order_id,score\n"
 ROWS = ("SG,001,0.25\n", "SG,NA,0.5\n", "MY,001,0.75\n")

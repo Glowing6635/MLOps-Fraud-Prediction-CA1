@@ -5,7 +5,7 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_series_equal
 
-from mlops_fraud_prediction_ca1.categories import standardise_categories
+from mlops_fraud_prediction_ca1.features.categories import standardise_categories
 
 
 class StandardiseCategoriesTests(unittest.TestCase):

@@ -6,9 +6,9 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.cleaning import clean_frame
-from mlops_fraud_prediction_ca1.leakage import ORDER_FEATURE_COLUMNS
-from mlops_fraud_prediction_ca1.skew_outliers import (
+from mlops_fraud_prediction_ca1.data.cleaning import clean_frame
+from mlops_fraud_prediction_ca1.features.leakage import ORDER_FEATURE_COLUMNS
+from mlops_fraud_prediction_ca1.features.skew_outliers import (
     TRANSFORMED_FEATURES,
     TREATMENTS,
     transform_skewed_features,

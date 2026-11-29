@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.data import _read_base_data, load_base_data
+from mlops_fraud_prediction_ca1.data.base_data import _read_base_data, load_base_data
 
 
 class LoadBaseDataTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class LoadBaseDataTests(unittest.TestCase):
                 (directory / name).write_bytes(content)
 
             with self.assertLogs(
-                "mlops_fraud_prediction_ca1.data", level="INFO"
+                "mlops_fraud_prediction_ca1.data.base_data", level="INFO"
             ) as captured:
                 actual: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame] = (
                     _read_base_data(str(directory))
@@ -116,7 +116,9 @@ class LoadBaseDataTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             directory: Path = Path(temporary)
             (directory / "customers_base.csv").write_text("customer_id\nA\n")
-            with patch("mlops_fraud_prediction_ca1.data.pd.read_csv") as read_csv:
+            with patch(
+                "mlops_fraud_prediction_ca1.data.base_data.pd.read_csv"
+            ) as read_csv:
                 with self.assertRaises(FileNotFoundError) as raised:
                     load_base_data(directory)
                 read_csv.assert_not_called()

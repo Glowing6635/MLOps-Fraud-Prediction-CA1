@@ -5,7 +5,7 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.relationships import (
+from mlops_fraud_prediction_ca1.features.relationships import (
     bidirectional_matches,
     country_agreement,
     key_profile,

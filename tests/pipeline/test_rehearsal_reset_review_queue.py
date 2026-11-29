@@ -3,8 +3,8 @@ from unittest.mock import MagicMock
 
 from sqlalchemy import inspect
 
-from .rehearsal import build_valid_batch, write_batch
-from .rehearsal_reset import rebuild
+from mlops_fraud_prediction_ca1.pipeline.rehearsal import build_valid_batch, write_batch
+from mlops_fraud_prediction_ca1.pipeline.rehearsal_reset import rebuild
 
 # The review_queue definition from #189, with both incoming foreign keys.
 _REVIEW_QUEUE_DDL = """

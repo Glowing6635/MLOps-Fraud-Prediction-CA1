@@ -9,8 +9,8 @@ from numbers import Integral
 
 import pandas as pd
 
-from .relationships import link_orders_customers
-from .temporal import parse_dates
+from mlops_fraud_prediction_ca1.features.relationships import link_orders_customers
+from mlops_fraud_prediction_ca1.features.temporal import parse_dates
 
 CUSTOMER_WINDOW_COLUMNS = (
     "num_orders_last_50days",

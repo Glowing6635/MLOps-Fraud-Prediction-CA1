@@ -5,7 +5,7 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.logic import business_logic_report
+from mlops_fraud_prediction_ca1.reporting.logic import business_logic_report
 
 
 class BusinessLogicTests(unittest.TestCase):

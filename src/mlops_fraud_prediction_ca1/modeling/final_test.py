@@ -32,21 +32,14 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from sklearn.base import clone
 
-from mlops_fraud_prediction_ca1.customer_history import (
+from mlops_fraud_prediction_ca1.features.customer_history import (
     HISTORY_COLUMNS,
     customer_history_features,
 )
-from mlops_fraud_prediction_ca1.loyalty import LOYAL_MIN_PRIOR_ORDERS
-from mlops_fraud_prediction_ca1.rule_comparison import compare, format_comparison
-from mlops_fraud_prediction_ca1.rule_report import (
-    clean_window,
-    labelled_orders,
-    window_inputs,
-)
-from mlops_fraud_prediction_ca1.rules import baseline_rule_flags
-from mlops_fraud_prediction_ca1.splitting import load_policy
-from mlops_fraud_prediction_ca1.top_k import K, evaluate_top_k, format_report
-from mlops_fraud_prediction_ca1.training import (
+from mlops_fraud_prediction_ca1.features.loyalty import LOYAL_MIN_PRIOR_ORDERS
+from mlops_fraud_prediction_ca1.modeling.splitting import load_policy
+from mlops_fraud_prediction_ca1.modeling.top_k import K, evaluate_top_k, format_report
+from mlops_fraud_prediction_ca1.modeling.training import (
     _fit_kwargs,
     _git,
     _model_inputs,
@@ -55,8 +48,18 @@ from mlops_fraud_prediction_ca1.training import (
     check_feature_columns,
     dataset_hashes,
 )
+from mlops_fraud_prediction_ca1.reporting.rule_comparison import (
+    compare,
+    format_comparison,
+)
+from mlops_fraud_prediction_ca1.reporting.rule_report import (
+    clean_window,
+    labelled_orders,
+    window_inputs,
+)
+from mlops_fraud_prediction_ca1.reporting.rules import baseline_rule_flags
 
-FREEZE_PATH = Path(__file__).resolve().parents[2] / "config/final_test.toml"
+FREEZE_PATH = Path(__file__).resolve().parents[3] / "config/final_test.toml"
 _SETTINGS = {
     "model_name": str,
     "model_version": str,

@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.cleaning import clean_frame
+from mlops_fraud_prediction_ca1.data.cleaning import clean_frame
 
 
 class CleaningTests(unittest.TestCase):

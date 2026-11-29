@@ -5,8 +5,12 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-from .feature_pipeline import FEATURE_GROUPS, FeatureGroup, build_pipeline
-from .models import baseline_model
+from mlops_fraud_prediction_ca1.features.feature_pipeline import (
+    FEATURE_GROUPS,
+    FeatureGroup,
+    build_pipeline,
+)
+from mlops_fraud_prediction_ca1.modeling.models import baseline_model
 
 
 def _frame(values, items):
@@ -104,7 +108,7 @@ def test_logged_model_loads_and_applies_the_same_steps(tmp_path, monkeypatch):
 
 
 def test_build_pipeline_fits_boosted_trees_model():
-    from .models import boosted_trees_model
+    from mlops_fraud_prediction_ca1.modeling.models import boosted_trees_model
 
     train = _frame([10, 20, 30, 40], [1, 2, 3, 4])
     pipe = build_pipeline(boosted_trees_model()).fit(train, [0, 1, 0, 1])

@@ -14,18 +14,18 @@ import sys
 import numpy as np
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.cleaning import clean_frame, raw_column_names
-from mlops_fraud_prediction_ca1.data import load_base_data
-from mlops_fraud_prediction_ca1.loyalty import loyalty_status
-from mlops_fraud_prediction_ca1.relationships import link_orders_customers
-from mlops_fraud_prediction_ca1.rule_comparison import (
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data
+from mlops_fraud_prediction_ca1.data.cleaning import clean_frame, raw_column_names
+from mlops_fraud_prediction_ca1.features.loyalty import loyalty_status
+from mlops_fraud_prediction_ca1.features.relationships import link_orders_customers
+from mlops_fraud_prediction_ca1.features.temporal import parse_date_rows
+from mlops_fraud_prediction_ca1.reporting.rule_comparison import (
     THRESHOLD_GRID,
     compare,
     format_comparison,
     select_threshold,
 )
-from mlops_fraud_prediction_ca1.rules import account_age_days
-from mlops_fraud_prediction_ca1.temporal import parse_date_rows
+from mlops_fraud_prediction_ca1.reporting.rules import account_age_days
 
 _TABLES = ("customers", "orders", "labels")
 

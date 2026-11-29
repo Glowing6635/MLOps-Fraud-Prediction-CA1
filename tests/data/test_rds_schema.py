@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from mlops_fraud_prediction_ca1.rds_schema import create_user, statements
+from mlops_fraud_prediction_ca1.data.rds_schema import create_user, statements
 
 MONEY = ["order_value", "refund_value", "total_payment_last_50days"]
 

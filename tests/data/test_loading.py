@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.exc import DBAPIError
 
-from mlops_fraud_prediction_ca1.batch_files import (
+from mlops_fraud_prediction_ca1.config import Settings, create_db_engine
+from mlops_fraud_prediction_ca1.data.batch_files import (
     REQUIRED_COLUMNS,
     BadFileNames,
     DownloadFailed,
@@ -14,9 +15,8 @@ from mlops_fraud_prediction_ca1.batch_files import (
     NoRows,
     NotCsv,
 )
-from mlops_fraud_prediction_ca1.config import Settings, create_db_engine
-from mlops_fraud_prediction_ca1.loading import LoadReport, load_files
-from mlops_fraud_prediction_ca1.rds_schema import create_user
+from mlops_fraud_prediction_ca1.data.loading import LoadReport, load_files
+from mlops_fraud_prediction_ca1.data.rds_schema import create_user
 
 # Made-up rows. Columns are in batch_files.REQUIRED_COLUMNS order.
 C1 = "my,c1,TRUE,3.0,0.0,1.0,45.5,1.0,2022-10-01 10:00:00"

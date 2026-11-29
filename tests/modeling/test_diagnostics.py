@@ -3,15 +3,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mlops_fraud_prediction_ca1 import training
-from mlops_fraud_prediction_ca1.diagnostics import (
+from mlops_fraud_prediction_ca1.modeling import training
+from mlops_fraud_prediction_ca1.modeling.diagnostics import (
     ORDER_VALUE_BANDS,
     build_diagnostics,
     order_value_band,
 )
-from mlops_fraud_prediction_ca1.models import boosted_trees_model
-from mlops_fraud_prediction_ca1.test_training import data_dir  # noqa: F401
-from mlops_fraud_prediction_ca1.top_k import evaluate_top_k
+from mlops_fraud_prediction_ca1.modeling.models import boosted_trees_model
+from mlops_fraud_prediction_ca1.modeling.top_k import evaluate_top_k
+from tests.modeling.test_training import data_dir  # noqa: F401
 
 
 def _window():

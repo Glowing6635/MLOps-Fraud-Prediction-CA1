@@ -89,8 +89,8 @@ def rebuild(
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
         raise FileNotFoundError(f"Missing base files: {', '.join(missing)}")
-    from .loading import load_files
-    from .rds_schema import create_tables
+    from mlops_fraud_prediction_ca1.data.loading import load_files
+    from mlops_fraud_prediction_ca1.data.rds_schema import create_tables
 
     _drop_tables(engine)
     create_tables(engine)
@@ -159,7 +159,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     import os
 
-    from .config import create_db_engine, load_settings
+    from mlops_fraud_prediction_ca1.config import create_db_engine, load_settings
 
     settings = load_settings()
     try:
@@ -170,7 +170,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             import boto3
             from botocore.config import Config
 
-            from .rehearsal import build_batches, write_batch
+            from mlops_fraud_prediction_ca1.pipeline.rehearsal import (
+                build_batches,
+                write_batch,
+            )
 
             with tempfile.TemporaryDirectory() as folder:
                 for batch in build_batches():

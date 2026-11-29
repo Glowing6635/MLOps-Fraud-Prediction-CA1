@@ -5,15 +5,16 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from mlops_fraud_prediction_ca1 import final_test, review_queue, training
-from mlops_fraud_prediction_ca1.customer_history import (
+from mlops_fraud_prediction_ca1.features.customer_history import (
     HISTORY_COLUMNS,
     customer_history_features,
 )
-from mlops_fraud_prediction_ca1.leakage import (
+from mlops_fraud_prediction_ca1.features.leakage import (
     ORDER_FEATURE_COLUMNS,
     historical_order_mask,
 )
+from mlops_fraud_prediction_ca1.modeling import final_test, training
+from mlops_fraud_prediction_ca1.pipeline import review_queue
 
 
 def _rows(*rows):

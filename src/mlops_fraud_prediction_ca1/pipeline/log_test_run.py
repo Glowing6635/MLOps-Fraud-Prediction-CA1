@@ -17,6 +17,9 @@ from mlflow.exceptions import MlflowException
 
 
 def main() -> None:
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        sys.stdout.write("Usage: uv run log-test-run\n\n" + __doc__)
+        return
     # MLflow prints an emoji when the run ends; Windows cannot encode it when the output
     # is piped, and the error would leave the run stuck as RUNNING.
     sys.stdout.reconfigure(errors="replace")

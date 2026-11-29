@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mlops_fraud_prediction_ca1.top_k import (
+from mlops_fraud_prediction_ca1.modeling.top_k import (
     TopKReport,
     TopKResult,
     evaluate_top_k,

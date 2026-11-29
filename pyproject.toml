@@ -19,22 +19,22 @@ dependencies = [
 ]
 
 [project.scripts]
-champion-pick = "mlops_fraud_prediction_ca1.champion:main"
+champion-pick = "mlops_fraud_prediction_ca1.modeling.champion:main"
 mlops-fraud-prediction-ca1 = "mlops_fraud_prediction_ca1:main"
-log-test-run = "mlops_fraud_prediction_ca1.log_test_run:main"
-redeploy-check = "mlops_fraud_prediction_ca1.redeploy_check:main"
-rds-schema = "mlops_fraud_prediction_ca1.rds_schema:main"
-train = "mlops_fraud_prediction_ca1.training:main"
-load-batch = "mlops_fraud_prediction_ca1.loading:main"
-run-batch = "mlops_fraud_prediction_ca1.batch:main"
-review-queue = "mlops_fraud_prediction_ca1.review_queue:main"
-restart-drill = "mlops_fraud_prediction_ca1.restart_drill:main"
-retrain-batch = "mlops_fraud_prediction_ca1.retrain:main"
-rehearsal-reset = "mlops_fraud_prediction_ca1.rehearsal_reset:main"
-rule-report = "mlops_fraud_prediction_ca1.rule_report:main"
-impact-report = "mlops_fraud_prediction_ca1.impact_report:main"
-champion-scores = "mlops_fraud_prediction_ca1.champion_scores:main"
-final-test = "mlops_fraud_prediction_ca1.final_test:main"
+log-test-run = "mlops_fraud_prediction_ca1.pipeline.log_test_run:main"
+redeploy-check = "mlops_fraud_prediction_ca1.pipeline.redeploy_check:main"
+rds-schema = "mlops_fraud_prediction_ca1.data.rds_schema:main"
+train = "mlops_fraud_prediction_ca1.modeling.training:main"
+load-batch = "mlops_fraud_prediction_ca1.data.loading:main"
+run-batch = "mlops_fraud_prediction_ca1.pipeline.batch:main"
+review-queue = "mlops_fraud_prediction_ca1.pipeline.review_queue:main"
+restart-drill = "mlops_fraud_prediction_ca1.pipeline.restart_drill:main"
+retrain-batch = "mlops_fraud_prediction_ca1.modeling.retrain:main"
+rehearsal-reset = "mlops_fraud_prediction_ca1.pipeline.rehearsal_reset:main"
+rule-report = "mlops_fraud_prediction_ca1.reporting.rule_report:main"
+impact-report = "mlops_fraud_prediction_ca1.reporting.impact_report:main"
+champion-scores = "mlops_fraud_prediction_ca1.modeling.champion_scores:main"
+final-test = "mlops_fraud_prediction_ca1.modeling.final_test:main"
 
 [build-system]
 requires = ["uv_build>=0.12.4,<0.13.0"]
@@ -58,13 +58,13 @@ extend-select = ["I", "B", "UP", "T20"]
 [tool.ruff.lint.per-file-ignores]
 # Command entry points, where printing is their output.
 "src/mlops_fraud_prediction_ca1/__init__.py" = ["T201"]
-"src/mlops_fraud_prediction_ca1/redeploy_check.py" = ["T201"]
-"src/mlops_fraud_prediction_ca1/rds_schema.py" = ["T201"]
-"src/mlops_fraud_prediction_ca1/training.py" = ["T201"]
-"src/mlops_fraud_prediction_ca1/loading.py" = ["T201"]
-"src/mlops_fraud_prediction_ca1/restart_drill.py" = ["T201"]
-"src/mlops_fraud_prediction_ca1/retrain.py" = ["T201"]
-"src/mlops_fraud_prediction_ca1/champion_scores.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/pipeline/redeploy_check.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/data/rds_schema.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/modeling/training.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/data/loading.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/pipeline/restart_drill.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/modeling/retrain.py" = ["T201"]
+"src/mlops_fraud_prediction_ca1/modeling/champion_scores.py" = ["T201"]
 
 [tool.pytest.ini_options]
-testpaths = ["src"]
+testpaths = ["tests"]

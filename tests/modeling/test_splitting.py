@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.splitting import (
+from mlops_fraud_prediction_ca1.modeling.splitting import (
     load_policy,
     split_orders,
     sql_date_predicate,
@@ -147,7 +147,8 @@ class SplitTests(unittest.TestCase):
                 + "\ntest_locked = false\nfinal_evaluation_enabled = false\n"
             )
             with patch(
-                "mlops_fraud_prediction_ca1.splitting.load_policy", wraps=load_policy
+                "mlops_fraud_prediction_ca1.modeling.splitting.load_policy",
+                wraps=load_policy,
             ) as load:
                 selected, audit = split_orders(rows, purpose="train", config_path=path)
                 load.assert_called_once_with(path)
@@ -245,7 +246,7 @@ class SplitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "final_evaluation_enabled"):
             sql_date_predicate(purpose="final_evaluation")
         with self.assertLogs(
-            "mlops_fraud_prediction_ca1.splitting", level="WARNING"
+            "mlops_fraud_prediction_ca1.modeling.splitting", level="WARNING"
         ) as log:
             result, audit = split_orders(
                 self.rows, purpose="final_evaluation", config_path=self.final_config

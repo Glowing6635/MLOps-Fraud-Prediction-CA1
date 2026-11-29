@@ -5,11 +5,11 @@ import sys
 import pandas as pd
 import pytest
 
-from mlops_fraud_prediction_ca1.impact_report import (
+from mlops_fraud_prediction_ca1.reporting.impact_report import (
     _fixture,
     _parse_export,
 )
-from mlops_fraud_prediction_ca1.rule_comparison import compare
+from mlops_fraud_prediction_ca1.reporting.rule_comparison import compare
 
 
 def _command(output, *args):
@@ -17,7 +17,7 @@ def _command(output, *args):
         [
             sys.executable,
             "-m",
-            "mlops_fraud_prediction_ca1.impact_report",
+            "mlops_fraud_prediction_ca1.reporting.impact_report",
             "--output-dir",
             str(output),
             *args,

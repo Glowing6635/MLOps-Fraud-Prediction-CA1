@@ -17,10 +17,15 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder
 
-from . import champion, config, retrain, training
-from .loading import load_files
-from .retrain import EvaluationInputs, ModelSpec, validate_manifest
-from .test_rds_reads import customer, order
+from mlops_fraud_prediction_ca1 import config
+from mlops_fraud_prediction_ca1.data.loading import load_files
+from mlops_fraud_prediction_ca1.modeling import champion, retrain, training
+from mlops_fraud_prediction_ca1.modeling.retrain import (
+    EvaluationInputs,
+    ModelSpec,
+    validate_manifest,
+)
+from tests.data.test_rds_reads import customer, order
 
 
 def _candidate():

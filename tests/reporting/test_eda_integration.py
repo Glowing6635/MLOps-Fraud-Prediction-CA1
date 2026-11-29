@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.data import load_base_data
-from mlops_fraud_prediction_ca1.logic import business_logic_report
-from mlops_fraud_prediction_ca1.quality import quality_reports
-from mlops_fraud_prediction_ca1.relationships import link_orders_customers
-from mlops_fraud_prediction_ca1.temporal import fraud_rates, weekly_fraud_rates
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data
+from mlops_fraud_prediction_ca1.features.relationships import link_orders_customers
+from mlops_fraud_prediction_ca1.features.temporal import fraud_rates, weekly_fraud_rates
+from mlops_fraud_prediction_ca1.reporting.logic import business_logic_report
+from mlops_fraud_prediction_ca1.reporting.quality import quality_reports
 
 
 class EdaIntegrationTests(unittest.TestCase):

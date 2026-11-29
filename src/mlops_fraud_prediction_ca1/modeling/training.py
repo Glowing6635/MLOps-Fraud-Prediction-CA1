@@ -53,34 +53,40 @@ from mlflow.entities import LoggedModelOutput, LoggedModelStatus
 from mlflow.models import Model
 from sklearn.base import clone
 
-from mlops_fraud_prediction_ca1.cleaning import CLEANING_POLICY_VERSION, clean_frame
-from mlops_fraud_prediction_ca1.customer_history import (
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data
+from mlops_fraud_prediction_ca1.data.cleaning import (
+    CLEANING_POLICY_VERSION,
+    clean_frame,
+)
+from mlops_fraud_prediction_ca1.features.customer_history import (
     HISTORY_COLUMNS,
     customer_history_features,
 )
-from mlops_fraud_prediction_ca1.data import load_base_data
-from mlops_fraud_prediction_ca1.diagnostics import (
-    Diagnostics,
-    build_diagnostics,
-    log_diagnostics,
+from mlops_fraud_prediction_ca1.features.feature_pipeline import (
+    FEATURE_GROUPS,
+    build_pipeline,
 )
-from mlops_fraud_prediction_ca1.feature_pipeline import FEATURE_GROUPS, build_pipeline
-from mlops_fraud_prediction_ca1.leakage import (
+from mlops_fraud_prediction_ca1.features.leakage import (
     ASSUMED_LABEL_DELAY_DAYS,
     ORDER_FEATURE_COLUMNS,
     customer_timing_audit,
     historical_order_mask,
     select_feature_inputs,
 )
-from mlops_fraud_prediction_ca1.models import (
+from mlops_fraud_prediction_ca1.features.relationships import link_orders_customers
+from mlops_fraud_prediction_ca1.modeling.diagnostics import (
+    Diagnostics,
+    build_diagnostics,
+    log_diagnostics,
+)
+from mlops_fraud_prediction_ca1.modeling.models import (
     baseline_model,
     boosted_trees_model,
     extra_trees_model,
     random_forest_model,
 )
-from mlops_fraud_prediction_ca1.relationships import link_orders_customers
-from mlops_fraud_prediction_ca1.splitting import load_policy
-from mlops_fraud_prediction_ca1.top_k import (
+from mlops_fraud_prediction_ca1.modeling.splitting import load_policy
+from mlops_fraud_prediction_ca1.modeling.top_k import (
     K,
     TopKReport,
     evaluate_top_k,

@@ -9,8 +9,8 @@ from types import MappingProxyType
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.categories import standardise_categories
-from mlops_fraud_prediction_ca1.temporal import parse_dates
+from mlops_fraud_prediction_ca1.features.categories import standardise_categories
+from mlops_fraud_prediction_ca1.features.temporal import parse_dates
 
 # Versioned engineering policy from the supplied field definitions and the recorded PBI #3 inventory.
 # This is an explicit vocabulary, not a business-authoritative domain or a fit.

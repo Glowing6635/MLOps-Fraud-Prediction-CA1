@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from mlops_fraud_prediction_ca1.batch_files import (
+from mlops_fraud_prediction_ca1.data.batch_files import (
     RETRY_DELAYS,
     BadFileNames,
     DownloadFailed,

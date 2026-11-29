@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.quality import CATEGORY_COLUMNS
-from mlops_fraud_prediction_ca1.splitting import split_orders
+from mlops_fraud_prediction_ca1.modeling.splitting import split_orders
+from mlops_fraud_prediction_ca1.reporting.quality import CATEGORY_COLUMNS
 
 
 def _read_base_data(data_dir: str | Path, *, raw_strings: bool = False) -> tuple:

@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.models import boosted_trees_model
-from mlops_fraud_prediction_ca1.training import (
+from mlops_fraud_prediction_ca1.modeling.models import boosted_trees_model
+from mlops_fraud_prediction_ca1.modeling.training import (
     K,
     _git,
     dataset_hashes,

@@ -2,9 +2,9 @@
 
 import pandas as pd
 
-from .categories import standardise_categories
-from .logic import DEFAULT_NUMERIC_COLUMNS
-from .temporal import fraud_rates
+from mlops_fraud_prediction_ca1.features.categories import standardise_categories
+from mlops_fraud_prediction_ca1.features.temporal import fraud_rates
+from mlops_fraud_prediction_ca1.reporting.logic import DEFAULT_NUMERIC_COLUMNS
 
 CATEGORY_COLUMNS = {
     "customers": ("country_code", "mobile_verified"),

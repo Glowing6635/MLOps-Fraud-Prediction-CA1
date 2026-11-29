@@ -22,12 +22,12 @@ from mlflow.exceptions import MlflowException
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from mlops_fraud_prediction_ca1 import redeploy_check
 from mlops_fraud_prediction_ca1.config import (
     SettingError,
     create_db_engine,
     load_settings,
 )
+from mlops_fraud_prediction_ca1.pipeline import redeploy_check
 
 TIMEOUT_SECONDS = 30 * 60
 RETRY_SECONDS = 15
@@ -66,6 +66,9 @@ def minutes(seconds: float) -> str:
 
 
 def main() -> None:
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        sys.stdout.write("Usage: uv run restart-drill\n\n" + __doc__)
+        return
     # MLflow prints an emoji when a run ends; Windows cannot encode it when output is piped.
     sys.stdout.reconfigure(errors="replace")
     start = time.monotonic()

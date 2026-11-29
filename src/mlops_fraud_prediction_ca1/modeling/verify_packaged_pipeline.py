@@ -11,11 +11,18 @@ import mlflow.sklearn
 import numpy as np
 from mlflow import MlflowClient
 
-from .feature_pipeline import FeatureGroup, build_pipeline
-from .models import baseline_model
-from .splitting import load_policy
-from .top_k import K, evaluate_top_k
-from .training import dataset_hashes, load_window, train
+from mlops_fraud_prediction_ca1.features.feature_pipeline import (
+    FeatureGroup,
+    build_pipeline,
+)
+from mlops_fraud_prediction_ca1.modeling.models import baseline_model
+from mlops_fraud_prediction_ca1.modeling.splitting import load_policy
+from mlops_fraud_prediction_ca1.modeling.top_k import K, evaluate_top_k
+from mlops_fraud_prediction_ca1.modeling.training import (
+    dataset_hashes,
+    load_window,
+    train,
+)
 
 MODEL_NAME = "packaged-pipeline-reload"
 FEATURE_GROUP = "order_log"

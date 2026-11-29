@@ -14,15 +14,15 @@ import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.utils.class_weight import compute_class_weight
 
-from mlops_fraud_prediction_ca1 import training
-from mlops_fraud_prediction_ca1.models import (
+from mlops_fraud_prediction_ca1.modeling import training
+from mlops_fraud_prediction_ca1.modeling.models import (
     baseline_model,
     boosted_trees_model,
     extra_trees_model,
     random_forest_model,
 )
-from mlops_fraud_prediction_ca1.top_k import K
-from mlops_fraud_prediction_ca1.training import (
+from mlops_fraud_prediction_ca1.modeling.top_k import K
+from mlops_fraud_prediction_ca1.modeling.training import (
     check_feature_columns,
     check_label_history,
     compare_customer_columns,
@@ -890,7 +890,7 @@ def test_packaged_pipeline_replay_uses_an_isolated_registry(data_dir, monkeypatc
     command = [
         sys.executable,
         "-m",
-        "mlops_fraud_prediction_ca1.verify_packaged_pipeline",
+        "mlops_fraud_prediction_ca1.modeling.verify_packaged_pipeline",
         "--data-dir",
         str(data_dir),
         "--registry-dir",

@@ -15,8 +15,8 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, make_url
 
-from mlops_fraud_prediction_ca1.batch_files import REQUIRED_COLUMNS
-from mlops_fraud_prediction_ca1.rds_schema import create_tables
+from mlops_fraud_prediction_ca1.data.batch_files import REQUIRED_COLUMNS
+from mlops_fraud_prediction_ca1.data.rds_schema import create_tables
 
 
 @pytest.fixture

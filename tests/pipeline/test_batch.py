@@ -12,9 +12,10 @@ import pytest
 import skops.io
 from mlflow import MlflowClient
 
-from . import batch, models, retrain, retrain_inputs
-from .config import SettingError, load_settings
-from .training import ORDER_FEATURE_COLUMNS
+from mlops_fraud_prediction_ca1.config import SettingError, load_settings
+from mlops_fraud_prediction_ca1.modeling import models, retrain, retrain_inputs
+from mlops_fraud_prediction_ca1.modeling.training import ORDER_FEATURE_COLUMNS
+from mlops_fraud_prediction_ca1.pipeline import batch
 
 URLS = [f"https://example.test/{name}?sig=private" for name in ("c", "o", "l")]
 

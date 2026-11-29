@@ -7,8 +7,11 @@ from types import SimpleNamespace
 import mlflow
 import pytest
 
-from . import batch, config, rds_reads, retrain, splitting, training
-from .test_retrain import _rows
+from mlops_fraud_prediction_ca1 import config
+from mlops_fraud_prediction_ca1.data import rds_reads
+from mlops_fraud_prediction_ca1.modeling import retrain, splitting, training
+from mlops_fraud_prediction_ca1.pipeline import batch
+from tests.modeling.test_retrain import _rows
 
 
 def _unexpected(*args, **kwargs):

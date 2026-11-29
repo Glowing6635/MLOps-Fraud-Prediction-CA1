@@ -12,11 +12,14 @@ import skops.io
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from mlops_fraud_prediction_ca1 import final_test
-from mlops_fraud_prediction_ca1.final_test import score_final_test
-from mlops_fraud_prediction_ca1.models import baseline_model, boosted_trees_model
-from mlops_fraud_prediction_ca1.top_k import K
-from mlops_fraud_prediction_ca1.training import fit_and_score
+from mlops_fraud_prediction_ca1.modeling import final_test
+from mlops_fraud_prediction_ca1.modeling.final_test import score_final_test
+from mlops_fraud_prediction_ca1.modeling.models import (
+    baseline_model,
+    boosted_trees_model,
+)
+from mlops_fraud_prediction_ca1.modeling.top_k import K
+from mlops_fraud_prediction_ca1.modeling.training import fit_and_score
 
 # Each test-window day: (order value, fraud, customer's first order on the order date).
 # The rule flags a value over X = 13.36 from a customer whose first order is that day.

@@ -9,12 +9,16 @@ from mlflow import MlflowClient
 from sqlalchemy import create_engine
 from sqlalchemy.exc import DBAPIError
 
-from . import review_queue
-from .config import load_settings
-from .loading import load_files
-from .models import baseline_model
-from .review_queue import QueueEvaluation, evaluate_queue, write_queue
-from .training import train
+from mlops_fraud_prediction_ca1.config import load_settings
+from mlops_fraud_prediction_ca1.data.loading import load_files
+from mlops_fraud_prediction_ca1.modeling.models import baseline_model
+from mlops_fraud_prediction_ca1.modeling.training import train
+from mlops_fraud_prediction_ca1.pipeline import review_queue
+from mlops_fraud_prediction_ca1.pipeline.review_queue import (
+    QueueEvaluation,
+    evaluate_queue,
+    write_queue,
+)
 
 CUSTOMERS = ["MY,c1,true,1.0,0.0,0.0,10.0,0.0,2022-10-01 10:00:00"]
 # o3 has no label, o4's label is invalid, which cleaning stores as missing, and o5 is in

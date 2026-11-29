@@ -18,8 +18,8 @@ from mlflow.store.entities.paged_list import PagedList
 from mlflow.utils.file_utils import local_file_uri_to_path
 from sklearn.dummy import DummyClassifier
 
-from mlops_fraud_prediction_ca1 import champion
-from mlops_fraud_prediction_ca1.champion import (
+from mlops_fraud_prediction_ca1.modeling import champion
+from mlops_fraud_prediction_ca1.modeling.champion import (
     CHALLENGER,
     CHAMPION,
     comparison_id,

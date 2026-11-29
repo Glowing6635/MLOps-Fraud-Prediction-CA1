@@ -5,7 +5,7 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_frame_equal, assert_series_equal
 
-from mlops_fraud_prediction_ca1.leakage import (
+from mlops_fraud_prediction_ca1.features.leakage import (
     ASSUMED_LABEL_DELAY_DAYS,
     CUSTOMER_FEATURE_COLUMNS,
     CUSTOMER_WINDOW_COLUMNS,

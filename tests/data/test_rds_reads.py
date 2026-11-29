@@ -1,7 +1,7 @@
 import pytest
 
-from mlops_fraud_prediction_ca1.loading import load_files
-from mlops_fraud_prediction_ca1.rds_reads import read_labelled_orders
+from mlops_fraud_prediction_ca1.data.loading import load_files
+from mlops_fraud_prediction_ca1.data.rds_reads import read_labelled_orders
 
 # Made-up rows. config/time_split.toml puts 2023-01-05 in training, 2023-04-01 in
 # validation and 2023-04-20 in the test window.
@@ -77,7 +77,7 @@ def _load_two_orders(database, write_batch):
 
 
 def test_snapshot_counts_rows_and_exclusions_of_a_quiet_database(database, write_batch):
-    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+    from mlops_fraud_prediction_ca1.data.rds_reads import read_training_snapshot
 
     _load_two_orders(database, write_batch)
     for include_customers in (False, True):
@@ -93,7 +93,7 @@ def _read_while_changing(database, change, covering_date="2023-01-05"):
     just before the reader whose date range covers `covering_date` runs."""
     from sqlalchemy import event
 
-    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+    from mlops_fraud_prediction_ca1.data.rds_reads import read_training_snapshot
 
     changed = []
 
@@ -144,7 +144,7 @@ def test_snapshot_stops_when_a_row_changes_during_the_read_but_the_counts_do_not
 def test_snapshot_stops_when_a_reader_sees_a_value_that_is_back_to_normal_afterwards(
     database, write_batch
 ):
-    from mlops_fraud_prediction_ca1.rds_reads import read_training_snapshot
+    from mlops_fraud_prediction_ca1.data.rds_reads import read_training_snapshot
 
     _load_two_orders(database, write_batch)
     with pytest.raises(ValueError, match="changed while they were read"):

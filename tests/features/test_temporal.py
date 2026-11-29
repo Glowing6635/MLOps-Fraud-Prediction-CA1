@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from pandas.testing import assert_series_equal
 
-from mlops_fraud_prediction_ca1.temporal import (
+from mlops_fraud_prediction_ca1.features.temporal import (
     daily_order_counts,
     date_profile,
     fraud_rates,

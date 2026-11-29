@@ -4,8 +4,11 @@ import unittest
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.cleaning import clean_frame
-from mlops_fraud_prediction_ca1.rules import account_age_days, baseline_rule_flags
+from mlops_fraud_prediction_ca1.data.cleaning import clean_frame
+from mlops_fraud_prediction_ca1.reporting.rules import (
+    account_age_days,
+    baseline_rule_flags,
+)
 
 
 def _age(order, first):

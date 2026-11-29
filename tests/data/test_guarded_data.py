@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.data import load_base_data, load_category_data
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data, load_category_data
 
 
 class LoadBaseDataTests(unittest.TestCase):
@@ -202,7 +202,7 @@ class LoadBaseDataTests(unittest.TestCase):
                 )
             )
             with self.assertLogs(
-                "mlops_fraud_prediction_ca1.splitting", level="WARNING"
+                "mlops_fraud_prediction_ca1.modeling.splitting", level="WARNING"
             ):
                 final = load_base_data(
                     root, purpose="final_evaluation", config_path=config

@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import Connection, Engine
 
-from mlops_fraud_prediction_ca1.splitting import (
+from mlops_fraud_prediction_ca1.modeling.splitting import (
     SplitPolicy,
     load_policy,
     require_release_policy,

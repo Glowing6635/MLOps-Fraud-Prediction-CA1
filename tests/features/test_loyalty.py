@@ -4,8 +4,8 @@ import unittest
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.cleaning import clean_frame
-from mlops_fraud_prediction_ca1.loyalty import loyalty_status
+from mlops_fraud_prediction_ca1.data.cleaning import clean_frame
+from mlops_fraud_prediction_ca1.features.loyalty import loyalty_status
 
 CUSTOMERS = pd.DataFrame({"country_code": ["MY", "SG"], "customer_id": [1, 1]})
 

@@ -10,9 +10,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.relationships import link_orders_customers
-from mlops_fraud_prediction_ca1.splitting import calendar_dates, load_policy
-from mlops_fraud_prediction_ca1.temporal import calendar_day_numbers
+from mlops_fraud_prediction_ca1.features.relationships import link_orders_customers
+from mlops_fraud_prediction_ca1.features.temporal import calendar_day_numbers
+from mlops_fraud_prediction_ca1.modeling.splitting import calendar_dates, load_policy
 
 LOYAL_MIN_PRIOR_ORDERS = 2
 _ORDER_KEYS = ["country_code", "order_id"]

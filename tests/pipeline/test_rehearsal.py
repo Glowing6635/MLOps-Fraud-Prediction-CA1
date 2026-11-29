@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1 import rehearsal
-from mlops_fraud_prediction_ca1.cleaning import BASE_CATEGORY_VALUES
+from mlops_fraud_prediction_ca1.data.cleaning import BASE_CATEGORY_VALUES
+from mlops_fraud_prediction_ca1.pipeline import rehearsal
 
 BATCH_IDS = (*rehearsal.VALID_BATCHES, rehearsal.EDGE_BATCH)
 
@@ -31,7 +31,7 @@ class RehearsalBatchTests(unittest.TestCase):
         cls._temporary = TemporaryDirectory()
         cls.out = Path(cls._temporary.name)
         result = subprocess.run(
-            [sys.executable, "-m", "mlops_fraud_prediction_ca1.rehearsal"]
+            [sys.executable, "-m", "mlops_fraud_prediction_ca1.pipeline.rehearsal"]
             + ["--out", str(cls.out)],
             capture_output=True,
             text=True,

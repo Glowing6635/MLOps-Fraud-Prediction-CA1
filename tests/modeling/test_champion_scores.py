@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mlops_fraud_prediction_ca1 import champion_scores
+from mlops_fraud_prediction_ca1.modeling import champion_scores
 
 
 class _Model:

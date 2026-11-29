@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.temporal import parse_date_rows
+from mlops_fraud_prediction_ca1.features.temporal import parse_date_rows
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,7 @@ def load_policy(config_path: str | Path | None = None) -> SplitPolicy:
     path = (
         Path(config_path)
         if config_path is not None
-        else Path(__file__).resolve().parents[2] / "config/time_split.toml"
+        else Path(__file__).resolve().parents[3] / "config/time_split.toml"
     )
     with path.open("rb") as source:
         settings = tomllib.load(source)

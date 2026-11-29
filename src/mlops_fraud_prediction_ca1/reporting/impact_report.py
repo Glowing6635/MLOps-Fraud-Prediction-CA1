@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from mlops_fraud_prediction_ca1 import impact
+from mlops_fraud_prediction_ca1.reporting import impact
 
 BOOTSTRAP_SEED = 34
 BOOTSTRAP_DRAWS = 1000

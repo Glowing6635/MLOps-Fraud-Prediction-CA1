@@ -19,13 +19,13 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.rules import baseline_rule_flags
-from mlops_fraud_prediction_ca1.splitting import calendar_dates
-from mlops_fraud_prediction_ca1.top_k import (
+from mlops_fraud_prediction_ca1.modeling.splitting import calendar_dates
+from mlops_fraud_prediction_ca1.modeling.top_k import (
     ORDER_COLUMNS,
     evaluate_top_k,
     select_top_k,
 )
+from mlops_fraud_prediction_ca1.reporting.rules import baseline_rule_flags
 
 THRESHOLD_GRID = (50, 100, 200, 500, 1000, 2000)
 _ORDER_COLUMNS = (*ORDER_COLUMNS, "order_value")

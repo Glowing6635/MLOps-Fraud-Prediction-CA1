@@ -10,7 +10,7 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
-from .leakage import ORDER_FEATURE_COLUMNS
+from mlops_fraud_prediction_ca1.features.leakage import ORDER_FEATURE_COLUMNS
 
 SUFFIX = "_log1p"
 

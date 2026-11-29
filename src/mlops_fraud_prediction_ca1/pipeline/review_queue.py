@@ -34,12 +34,19 @@ from mlflow.exceptions import MlflowException
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from .champion import CHAMPION
-from .config import SettingError, create_db_engine, load_settings
-from .customer_history import HISTORY_COLUMNS, customer_history_features
-from .splitting import sql_date_predicate
-from .top_k import K, select_top_k
-from .training import order_features
+from mlops_fraud_prediction_ca1.config import (
+    SettingError,
+    create_db_engine,
+    load_settings,
+)
+from mlops_fraud_prediction_ca1.features.customer_history import (
+    HISTORY_COLUMNS,
+    customer_history_features,
+)
+from mlops_fraud_prediction_ca1.modeling.champion import CHAMPION
+from mlops_fraud_prediction_ca1.modeling.splitting import sql_date_predicate
+from mlops_fraud_prediction_ca1.modeling.top_k import K, select_top_k
+from mlops_fraud_prediction_ca1.modeling.training import order_features
 
 # The model name stays here: champion.py takes it as the --register argument.
 CHAMPION_MODEL = "fraud-candidate"

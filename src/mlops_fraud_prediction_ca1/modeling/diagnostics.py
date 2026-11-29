@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import precision_recall_curve
 
-from mlops_fraud_prediction_ca1.top_k import select_top_k
+from mlops_fraud_prediction_ca1.modeling.top_k import select_top_k
 
 # Order-value bands in the data's currency unit (median 5.45, 99th percentile 30.7), as
 # docs/model-v2-diagnosis.md states them: lower bound included, upper bound excluded.

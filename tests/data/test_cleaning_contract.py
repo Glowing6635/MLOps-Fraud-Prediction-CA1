@@ -7,12 +7,12 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.cleaning import (
+from mlops_fraud_prediction_ca1.data.base_data import load_base_data
+from mlops_fraud_prediction_ca1.data.cleaning import (
     BASE_CATEGORY_VALUES,
     CLEANING_POLICY_VERSION,
     clean_frame,
 )
-from mlops_fraud_prediction_ca1.data import load_base_data
 
 
 class CleaningContractTests(unittest.TestCase):
@@ -96,7 +96,7 @@ class GuardedCleaningTests(unittest.TestCase):
     def test_real_reader_boundary_withholds_sentinels_and_preserves_literal_values(
         self,
     ):
-        from mlops_fraud_prediction_ca1.leakage import select_feature_inputs
+        from mlops_fraud_prediction_ca1.features.leakage import select_feature_inputs
 
         with TemporaryDirectory(prefix="pbi12-contract-") as tmp:
             root = Path(tmp)

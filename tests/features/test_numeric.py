@@ -6,7 +6,7 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from mlops_fraud_prediction_ca1.numeric import profile_numeric_features
+from mlops_fraud_prediction_ca1.features.numeric import profile_numeric_features
 
 
 class NumericProfileTests(unittest.TestCase):

@@ -9,8 +9,8 @@ checks. The customer ID is never a model input, only the derived counts are.
 
 import pandas as pd
 
-from mlops_fraud_prediction_ca1.leakage import ASSUMED_LABEL_DELAY_DAYS
-from mlops_fraud_prediction_ca1.temporal import parse_dates
+from mlops_fraud_prediction_ca1.features.leakage import ASSUMED_LABEL_DELAY_DAYS
+from mlops_fraud_prediction_ca1.features.temporal import parse_dates
 
 HISTORY_COLUMNS = ["n_prior_orders", "n_prior_labelled_30d", "n_prior_fraud_30d"]
 _CUSTOMER = ["country_code", "customer_id"]

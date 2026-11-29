@@ -2,7 +2,7 @@
 
 import pytest
 
-from mlops_fraud_prediction_ca1.rule_report import main
+from mlops_fraud_prediction_ca1.reporting.rule_report import main
 
 
 @pytest.fixture

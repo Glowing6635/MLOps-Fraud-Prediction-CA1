@@ -6,8 +6,8 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from mlops_fraud_prediction_ca1 import rds_reads
-from mlops_fraud_prediction_ca1.rds_reads import chunk_edges, read_in_parallel
+from mlops_fraud_prediction_ca1.data import rds_reads
+from mlops_fraud_prediction_ca1.data.rds_reads import chunk_edges, read_in_parallel
 
 COLUMNS = ["country_code", "order_id", "order_date"]
 ROWS = [

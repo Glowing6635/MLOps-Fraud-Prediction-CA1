@@ -101,11 +101,15 @@ def large() -> None:
 
 
 def main() -> None:
+    usage = "Usage: uv run redeploy-check record | verify | large"
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        sys.stdout.write(f"{usage}\n\n{__doc__}")
+        return
     # MLflow prints an emoji when a run ends; Windows cannot encode it when output is piped.
     sys.stdout.reconfigure(errors="replace")
     steps = {"record": record, "verify": verify, "large": large}
     if len(sys.argv) != 2 or sys.argv[1] not in steps:
-        sys.exit("Usage: uv run redeploy-check record | verify | large")
+        sys.exit(usage)
     load_dotenv()
     uri = os.environ.get("MLFLOW_TRACKING_URI")
     experiment_name = os.environ.get("MLFLOW_EXPERIMENT_NAME")
