@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import pickle
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from functools import partial
@@ -201,10 +202,12 @@ def read_in_parallel(
 def _summary(connection, predicate: str, parameters: tuple, validation_start: str):
     """Rows in the training window, rows outside it, the window's fraud count and a
     checksum of its rows, and the late rows outside it, as one tuple of integers."""
+    started = time.perf_counter()
     row = connection.exec_driver_sql(
         _SNAPSHOT_SUMMARY.format(predicate=predicate),
         (*parameters,) * 5 + (validation_start,),
     ).one()
+    _summary.seconds = time.perf_counter() - started
     return tuple(int(value) for value in row)
 
 
@@ -368,4 +371,5 @@ def read_training_snapshot(
                 rows,
             )
     rows.attrs["source"] = source
+    rows.attrs["fingerprint_seconds"] = getattr(_summary, "seconds", None)
     return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}

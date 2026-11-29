@@ -155,7 +155,9 @@ def _run(
         validation_rows = validation_read.result()
     source = train_snapshot[0].attrs.get("source")
     if source:
-        sys.stdout.write(f"Training rows from the {source}\n")
+        seconds = train_snapshot[0].attrs.get("fingerprint_seconds")
+        timing = "" if seconds is None else f", fingerprint {seconds:.1f} s"
+        sys.stdout.write(f"Training rows from the {source}{timing}\n")
     with _stage("Train and log"):
         champion_run_id, champion_model = _load_champion(settings)
         inputs = team_evaluation_inputs(
