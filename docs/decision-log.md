@@ -35,7 +35,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server; the RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Champion selection, v2 features, and registry moves | D15-01 to D15-05, D22-01, D22-03, D22-04 |
-| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02 |
+| Per-batch retraining, deployment settings, and stage budget | D25-01, D26-01, D27-01, D27-02, D27-03 |
 | Final test-window evaluation | D23-01 |
 
 ## Handover check
@@ -481,6 +481,12 @@ not met.
 - Limit: it is a check, not a lock, and the checksum is a 32-bit hash per row, so a change that leaves the sum equal would not show, which is very unlikely. A table lock held while the readers run would remove that gap, but needs `LOCK TABLES` on the writer logins, which the team has not granted.
 - Rejected: reading the rows on one connection in one transaction, which SpiralSky first proposed as the simplest exact fix. It is exact, but it would take the training read back to one connection's speed. A second summary taken after the read, which an earlier version used, was dropped since the returned checksums make it unnecessary.
 
+## D27-03: A local copy of the training rows, used only when the database still matches it
+
+- Recorded: 2026-11-29. Owner: Glowing6635. Requirements from SpiralSky. Affected PBIs: #27. Status: on its own branch, adopted only if a cold and a warm timed run on the same machine and network show it helps.
+- Decision: `run-batch` keeps the rows of its last full training read in `output/training-cache/`, which git ignores, each row with the checksum the database computed for it (D27-02). On the next run, the snapshot summary is taken first. The copy is used only if it was saved for the same training window, the same columns and the same summary, its file matches the digest saved with it, and its own rows still add up to the summary's row count, fraud count and checksum. Then no training row is downloaded. A missing, stale, unreadable or damaged copy means a normal read, which saves a new copy. `TRAINING_CACHE_DIR` names another folder, or `off` to read every row each time. The tests always run with it off.
+- Reason: the training window is frozen (D6-01), so almost every run reads the same 721,353 rows, and on a slow route to us-east-1 that read took 35.6 to 208.6 s against a 15 s budget (D27-01, failure log). The summary is one aggregate query.
+- Limit: the copy is checked against the database, not against tampering. Anyone who can write to the folder could change a value and its saved checksum, and the file is a pickle, which runs code when it loads, so the folder must stay local and private. The check also cannot help the train and log stage, which took up to 176.5 s on the slow route.
 ## D26-01 — Apply and verify the deployment settings before rollout
 
 - Settled: 2026-11-24. Owner: SpiralSky. Affected PBI: #26.

@@ -102,18 +102,30 @@ def test_unordered_reads_drop_only_the_order_by():
     assert rds_reads._ORDER_BY in rds_reads._ORDER_ONLY_QUERY
 
 
-SNAPSHOT_COLUMNS = [
-    "country_code",
-    "order_id",
-    "order_date",
-    "is_fraud",
-    "row_checksum",
-]
+SNAPSHOT_COLUMNS = [*rds_reads._TRAINING_COLUMNS, "row_checksum"]
 SNAPSHOT_ROWS = [
     ("PK", "b", date(2023, 1, 3), 0, 100000),
     ("MY", "a", date(2023, 1, 1), 1, 20000),
     ("TH", "d", date(2023, 1, 10), 0, 3456),
 ]
+
+
+def _full(row):
+    """A short test row (country, order, date, fraud, checksum) as a full read row."""
+    country, order, day, fraud, checksum = row
+    return (
+        country,
+        order,
+        "base",
+        "pickup",
+        "balance",
+        5,
+        1,
+        day,
+        "c1",
+        fraud,
+        checksum,
+    )
 
 
 class SnapshotResult:
@@ -162,7 +174,7 @@ class SnapshotConnection:
             date.fromisoformat(parameters[-1]),
         )
         self.engine.log.append(("read", sql))
-        rows = [r for r in self.engine.rows if low <= r[2] < high]
+        rows = [_full(r) for r in self.engine.rows if low <= r[2] < high]
         return SnapshotResult(rows)
 
 
@@ -255,8 +267,8 @@ def test_a_saved_copy_that_does_not_match_its_summary_is_cleared_and_read_again(
 ):
     policy = rds_reads.load_policy()
     key = rds_reads._cache_key(SUMMARY, policy.train_start, policy.validation_start)
-    short = pd.DataFrame(SNAPSHOT_ROWS[:2], columns=SNAPSHOT_COLUMNS).drop(
-        columns="row_checksum"
+    short = pd.DataFrame(
+        [_full(r) for r in SNAPSHOT_ROWS[:2]], columns=SNAPSHOT_COLUMNS
     )
     rds_reads._write_cache(tmp_path, key, short)
 
@@ -269,3 +281,37 @@ def test_a_saved_copy_that_does_not_match_its_summary_is_cleared_and_read_again(
 def test_no_folder_means_no_saved_copy(tmp_path):
     rds_reads.read_training_snapshot(SnapshotEngine(SUMMARY))
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_copy_whose_row_checksums_do_not_add_up_is_not_used(tmp_path):
+    # Saved for this exact summary and with a valid digest, but one row's checksum
+    # differs, as if the copy held a value the database no longer has.
+    policy = rds_reads.load_policy()
+    key = rds_reads._cache_key(SUMMARY, policy.train_start, policy.validation_start)
+    rows = [_full(r) for r in SNAPSHOT_ROWS]
+    rows[0] = rows[0][:-1] + (rows[0][-1] + 7,)
+    rds_reads._write_cache(tmp_path, key, pd.DataFrame(rows, columns=SNAPSHOT_COLUMNS))
+
+    engine = SnapshotEngine(SUMMARY)
+    fresh, _ = rds_reads.read_training_snapshot(engine, cache_dir=tmp_path)
+    assert fresh.attrs["source"] == "database" and _reads(engine) > 0
+    # The read saved a good copy in its place.
+    again = SnapshotEngine(SUMMARY)
+    rds_reads.read_training_snapshot(again, cache_dir=tmp_path)
+    assert _reads(again) == 0
+
+
+def test_a_copy_that_cannot_be_unpickled_is_ignored(tmp_path):
+    import hashlib
+    import json
+
+    policy = rds_reads.load_policy()
+    key = rds_reads._cache_key(SUMMARY, policy.train_start, policy.validation_start)
+    data = b"not a pickle"
+    (tmp_path / "training_rows.pkl").write_bytes(data)
+    (tmp_path / "training_rows.json").write_text(
+        json.dumps({"key": key, "sha256": hashlib.sha256(data).hexdigest()})
+    )
+    engine = SnapshotEngine(SUMMARY)
+    rows, _ = rds_reads.read_training_snapshot(engine, cache_dir=tmp_path)
+    assert rows.attrs["source"] == "database" and _reads(engine) > 0

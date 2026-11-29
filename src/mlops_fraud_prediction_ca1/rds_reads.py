@@ -202,17 +202,15 @@ def read_in_parallel(
 def _summary(connection, predicate: str, parameters: tuple, validation_start: str):
     """Rows in the training window, rows outside it, the window's fraud count and a
     checksum of its rows, and the late rows outside it, as one tuple of integers."""
-    started = time.perf_counter()
     row = connection.exec_driver_sql(
         _SNAPSHOT_SUMMARY.format(predicate=predicate),
         (*parameters,) * 5 + (validation_start,),
     ).one()
-    _summary.seconds = time.perf_counter() - started
     return tuple(int(value) for value in row)
 
 
-_CACHE_VERSION = 1
-# The columns the training reads, which the row checksum covers and a saved copy must hold.
+_CACHE_VERSION = 2
+# The columns the training reads, which the row checksum covers and a saved copy holds.
 _TRAINING_COLUMNS = [
     "country_code",
     "order_id",
@@ -241,7 +239,9 @@ def _cache_key(summary: tuple, start: date, end: date) -> dict:
 
 
 def _read_cache(directory: Path, key: dict) -> pd.DataFrame | None:
-    """The saved training rows, only when they were saved for exactly this `key`."""
+    """The saved rows, with their `row_checksum` column, only when they were saved for
+    exactly this `key` and the file is the one that was written. Any problem reading
+    the copy means there is no copy."""
     try:
         meta = json.loads((directory / _CACHE_META).read_text(encoding="utf-8"))
         data = (directory / _CACHE_ROWS).read_bytes()
@@ -250,14 +250,21 @@ def _read_cache(directory: Path, key: dict) -> pd.DataFrame | None:
             or meta.get("sha256") != hashlib.sha256(data).hexdigest()
         ):
             return None
+        # A file this module wrote into a private folder, checked against its digest.
         rows = pickle.loads(data)
-    except (OSError, ValueError, EOFError, pickle.UnpicklingError, AttributeError):
+    except Exception:  # noqa: BLE001 - an unreadable copy falls back to the database
         return None
-    return rows if isinstance(rows, pd.DataFrame) else None
+    if not isinstance(rows, pd.DataFrame) or list(rows.columns) != [
+        *_TRAINING_COLUMNS,
+        "row_checksum",
+    ]:
+        return None
+    return rows
 
 
 def _write_cache(directory: Path, key: dict, rows: pd.DataFrame) -> None:
-    """Save the rows and their key. A failure to save never fails the batch."""
+    """Save the rows, with their `row_checksum` column, and their key. A failure to
+    save never fails the batch."""
     try:
         directory.mkdir(parents=True, exist_ok=True)
         data = pickle.dumps(rows, protocol=pickle.HIGHEST_PROTOCOL)
@@ -269,16 +276,8 @@ def _write_cache(directory: Path, key: dict, rows: pd.DataFrame) -> None:
             temporary = directory / f"{name}.tmp"
             temporary.write_bytes(content)
             os.replace(temporary, directory / name)
-    except OSError:
+    except Exception:  # noqa: BLE001 - the batch goes on without a saved copy
         return
-
-
-def _clear_cache(directory: Path) -> None:
-    for name in (_CACHE_META, _CACHE_ROWS):
-        try:
-            (directory / name).unlink()
-        except OSError:
-            continue
 
 
 def read_training_snapshot(
@@ -299,17 +298,22 @@ def read_training_snapshot(
     the rows while they were read, and the read stops. A checksum is a 32-bit hash
     per row, so a change that leaves it equal would not show, which is very unlikely.
 
-    With `cache_dir`, the rows of the last full read are kept there. When a saved copy
-    exists, the snapshot summary is taken first, and the copy is used only if it was
-    saved for exactly that summary, so no row is downloaded. Otherwise the rows are
-    read as above and saved. `rows.attrs["source"]` says which happened.
+    With `cache_dir`, the rows of the last full read are kept there, each with the
+    checksum the database computed for it. When a copy exists, the snapshot summary is
+    taken first, and the copy is used only if it was saved for this training window,
+    these columns and this summary, and its own rows still add up to the summary's
+    count, fraud count and checksum. Then no row is downloaded. A missing, stale or
+    unreadable copy means a normal read, which saves a new copy.
+    `rows.attrs["source"]` says which happened, and `rows.attrs["fingerprint_seconds"]`
+    how long the summary took.
     """
     predicate, parameters = sql_date_predicate(purpose="train")
     policy = load_policy()
+    window = (policy.train_start, policy.validation_start)
     validation_start = policy.validation_start.isoformat()
     use_cache = cache_dir is not None and not include_customers
-    saved = use_cache and (cache_dir / _CACHE_META).exists()
     source = "database"
+    summary_seconds = None
     with engine.connect() as conn:
         conn.execution_options(isolation_level="REPEATABLE READ")
         with conn.begin():
@@ -323,53 +327,49 @@ def read_training_snapshot(
                     engine,
                     predicate,
                     parameters,
-                    policy.train_start,
-                    policy.validation_start,
+                    *window,
                     checksum=True,
                 )
                 rows = None
-                if saved:
+                if use_cache and (cache_dir / _CACHE_META).exists():
+                    started = time.perf_counter()
                     before = _summary(conn, predicate, parameters, validation_start)
-                    key = _cache_key(
-                        before, policy.train_start, policy.validation_start
-                    )
-                    rows = _read_cache(cache_dir, key)
-                    if rows is not None:
-                        source = "local copy"
-                    else:
-                        rows = read_all()
-                else:
+                    summary_seconds = time.perf_counter() - started
+                    saved = _read_cache(cache_dir, _cache_key(before, *window))
+                    if saved is not None and _adds_up(saved, before):
+                        rows, source = saved, "local copy"
+                if rows is None:
                     with ThreadPoolExecutor(1) as pool:
                         pending = pool.submit(read_all)
-                        before = _summary(conn, predicate, parameters, validation_start)
+                        if summary_seconds is None:
+                            started = time.perf_counter()
+                            before = _summary(
+                                conn, predicate, parameters, validation_start
+                            )
+                            summary_seconds = time.perf_counter() - started
                         rows = pending.result()
-    in_window, excluded, fraud, fingerprint, late = before
+    _, excluded, _, _, late = before
     if not include_customers:
         if source == "database":
-            read_checksum = int(rows["row_checksum"].sum())
-            rows = rows.drop(columns="row_checksum")
-            matches = fingerprint == read_checksum
-        else:
-            matches = True
-        if (
-            not matches
-            or in_window != len(rows)
-            or fraud != int(rows["is_fraud"].sum())
-        ):
-            if source == "local copy":
-                _clear_cache(cache_dir)
-                return read_training_snapshot(
-                    engine, include_customers=False, cache_dir=cache_dir
+            if not _adds_up(rows, before):
+                raise ValueError(
+                    "The training rows changed while they were read."
+                    " Run the batch again."
                 )
-            raise ValueError(
-                "The training rows changed while they were read. Run the batch again."
-            )
-        if source == "database" and use_cache:
-            _write_cache(
-                cache_dir,
-                _cache_key(before, policy.train_start, policy.validation_start),
-                rows,
-            )
+            if use_cache:
+                _write_cache(cache_dir, _cache_key(before, *window), rows)
+        rows = rows.drop(columns="row_checksum")
     rows.attrs["source"] = source
-    rows.attrs["fingerprint_seconds"] = getattr(_summary, "seconds", None)
+    rows.attrs["fingerprint_seconds"] = summary_seconds
     return rows, {"excluded_date_rows": excluded, "excluded_late_rows": late}
+
+
+def _adds_up(rows: pd.DataFrame, summary: tuple) -> bool:
+    """Whether `rows`, with their `row_checksum` column, match the snapshot summary's
+    row count, fraud count and checksum."""
+    in_window, _, fraud, checksum, _ = summary
+    return (
+        len(rows) == in_window
+        and int(rows["is_fraud"].sum()) == fraud
+        and int(rows["row_checksum"].sum()) == checksum
+    )
