@@ -61,11 +61,13 @@ ORDER BY o.order_date, o.country_code, o.order_id
 
 _ORDER_BY = "ORDER BY o.order_date, o.country_code, o.order_id"
 _SORT_COLUMNS = ["order_date", "country_code", "order_id"]
-_COUNT_TRAIN = """
-SELECT COUNT(*)
+_COUNT_ALL = """
+SELECT
+    COUNT(CASE WHEN {predicate} THEN 1 END),
+    COUNT(CASE WHEN NOT ({predicate}) THEN 1 END),
+    COUNT(CASE WHEN NOT ({predicate}) AND o.order_date >= %s THEN 1 END)
 FROM orders o
 JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
-WHERE {predicate}
 """
 # Connections that read one window at once; 8 read the 721,353 training rows in about
 # 21 s from Singapore to us-east-1, against 80 to 156 s for one.
@@ -201,19 +203,21 @@ def read_training_snapshot(
                         policy.train_start,
                         policy.validation_start,
                     )
-                    expected = conn.exec_driver_sql(
-                        _COUNT_TRAIN.format(predicate=predicate), parameters
-                    ).scalar()
+                    expected, excluded, late = conn.exec_driver_sql(
+                        _COUNT_ALL.format(predicate=predicate),
+                        (*parameters, *parameters, *parameters, validation_start),
+                    ).one()
                     rows = pending.result()
-            excluded, late = conn.exec_driver_sql(
-                f"""
-                SELECT COUNT(*), COUNT(CASE WHEN o.order_date >= %s THEN 1 END)
-                FROM orders o
-                JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
-                WHERE NOT ({predicate})
-                """,
-                (validation_start, *parameters),
-            ).one()
+            if include_customers:
+                excluded, late = conn.exec_driver_sql(
+                    f"""
+                    SELECT COUNT(*), COUNT(CASE WHEN o.order_date >= %s THEN 1 END)
+                    FROM orders o
+                    JOIN labels l ON l.country_code = o.country_code AND l.order_id = o.order_id
+                    WHERE NOT ({predicate})
+                    """,
+                    (validation_start, *parameters),
+                ).one()
     if expected is not None and expected != len(rows):
         raise ValueError(
             f"The training rows changed while they were read: {expected} counted,"
