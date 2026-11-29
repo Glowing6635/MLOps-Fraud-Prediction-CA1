@@ -17,6 +17,7 @@ region="${AWS_DEFAULT_REGION:-us-east-1}"
 env_name="${EB_ENV_NAME:?Set EB_ENV_NAME explicitly.}"
 ssm_prefix="${SSM_PREFIX:?Set SSM_PREFIX explicitly.}"
 db_client_sg="${DB_CLIENT_SG:-}"
+instance_type=t3.small
 
 team_target=false
 if [[ ${env_name,,} == mlflow || ${prefix,,} == sp-buy-mlflow || ${ssm_prefix,,} == /mlflow/ ]]; then
@@ -186,21 +187,44 @@ else
     fi
     vpc_id="${vpc_id%$'\r'}"
 
+    # Not every zone offers the instance type, and Beanstalk rejects the whole subnet list then.
+    if ! zone_rows="$(aws ec2 describe-instance-type-offerings --region "$region" \
+        --location-type availability-zone --filters "Name=instance-type,Values=$instance_type" \
+        --query 'InstanceTypeOfferings[].[Location]' --output text)" || [[ -z $zone_rows ]]; then
+      echo "Could not find availability zones offering $instance_type in $region. Creation cancelled." >&2
+      exit 1
+    fi
+    zones=" "
+    while IFS= read -r zone; do
+      zone="${zone%$'\r'}"
+      if ! [[ $zone =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo "Invalid availability zone returned for $instance_type. Creation cancelled." >&2
+        exit 1
+      fi
+      zones+="$zone "
+    done <<< "$zone_rows"
+
     if ! subnet_rows="$(aws ec2 describe-subnets --region "$region" \
         --filters "Name=vpc-id,Values=$vpc_id" Name=default-for-az,Values=true Name=state,Values=available \
-        --query 'Subnets[].[SubnetId]' --output text)" || [[ -z $subnet_rows ]]; then
+        --query 'Subnets[].[SubnetId,AvailabilityZone]' --output text)" || [[ -z $subnet_rows ]]; then
       echo "Could not find available default-for-AZ subnets in the DB_CLIENT_SG VPC. Creation cancelled." >&2
       exit 1
     fi
     subnet_csv=
-    while IFS= read -r subnet; do
-      subnet="${subnet%$'\r'}"
-      if ! [[ $subnet =~ ^subnet-([0-9a-f]{8}|[0-9a-f]{17})$ ]]; then
-        echo "Invalid subnet ID returned for the DB_CLIENT_SG VPC. Creation cancelled." >&2
+    while IFS=$'\t' read -r subnet zone; do
+      zone="${zone%$'\r'}"
+      if ! [[ $subnet =~ ^subnet-([0-9a-f]{8}|[0-9a-f]{17})$ && $zone =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo "Invalid subnet ID or zone returned for the DB_CLIENT_SG VPC. Creation cancelled." >&2
         exit 1
       fi
-      subnet_csv+="${subnet_csv:+,}$subnet"
+      if [[ $zones == *" $zone "* ]]; then
+        subnet_csv+="${subnet_csv:+,}$subnet"
+      fi
     done <<< "$subnet_rows"
+    if [[ -z $subnet_csv ]]; then
+      echo "No default-for-AZ subnet in the DB_CLIENT_SG VPC is in a zone offering $instance_type. Creation cancelled." >&2
+      exit 1
+    fi
   fi
 
   # Apply the settings at creation so the image has them on its first boot.
@@ -237,7 +261,7 @@ EOF
   fi
 
   echo "Elastic Beanstalk saved configuration: $template_name"
-  eb create "$env_name" --single --instance_type t3.small \
+  eb create "$env_name" --single --instance_type "$instance_type" \
     --service-role LabRole --instance_profile LabInstanceProfile \
     --cname "$prefix" --region "$region" --cfg "$template_name" \
     --tags "P26Attempt=$env_name" --timeout 18
