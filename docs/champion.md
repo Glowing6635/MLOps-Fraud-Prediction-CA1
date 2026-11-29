@@ -224,3 +224,11 @@ The historical rollback drill and the Sprint 3 drill on v5 and v6, recorded in
 [the decision on country and recency weighting](decision-log.md#d22-03--the-orders-country-and-training-only-recency-weighting),
 each cover their own pair. There is still no evidence of rollback between the
 HistGB and Extra Trees versions elected under the 50 MB rule.
+
+### Promotion of v7 on 30 November 2026
+
+After the final test, the alias moved from v5 to v7 with `move_champion`. The
+readback shows `champion` on v7 and `challenger` on v5, both READY, and v7
+records `previous_champion_version` 5 and its change reason. v6 keeps its entry
+with no alias. See
+[the decision to promote v7](decision-log.md#d15-08--promote-v7-to-champion-after-the-final-test).
