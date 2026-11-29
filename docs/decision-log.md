@@ -770,13 +770,13 @@ local result. Still open as listed above: the team-server log, the #15 review an
   - All three children have `champion_eligible=True` and all five `diagnostics/` tables uploaded. `uv run train rerun b2bd3d5fa09c40eb8a0dc25494615377 --data-dir data` passed (`fraud_caught_at_k=3403`, `average_precision=0.48989026476714387`, `same_commit=True`, `reproduced=True`).
 - Open: `ModelSpec` fields for `country_input` and `recency_half_life_days` and `retrain.py` wiring merged with PR #187 (#27). On 28 Nov 2026, `v2 country input + 14d recency` (`b2bd3d5fa09c40eb8a0dc25494615377`) was promoted to `v5` (`champion`) and `v2 country input` (`12211efba1a9439894aba6b331ac7bae`) to `v6` (`challenger`) in `fraud-candidate`, with `move_champion` rollback (`v5` to `v6` to `v5`) and `models:/fraud-candidate@champion` reload verified (`sample_proba=0.609803`). Superseded on 29 Nov 2026 by joint acceptance in `D22-04`.
 
-## D22-04 — Joint acceptance of combined v2 (country input, 14-day recency, and 30-day customer history)
+## D22-04 — Joint preparation of combined v2 (country input, 14-day recency, and 30-day customer history)
 
 - Settled: 2026-11-29. Owners: Glowing6635 and SpiralSky. Affected PBIs: #22, #15, #25, #23, #27, #33.
-- Decision: combine D22-01 (`n_prior_orders`, `n_prior_labelled_30d`, `n_prior_fraud_30d` using `ASSUMED_LABEL_DELAY_DAYS = 30`) with D22-03 (`country_code` + training-only 14-day exponential recency decay) into the team's `boosted-trees-v2` candidate and promote it as the new `fraud-candidate` champion.
+- Decision: prepare and evaluate the combined candidate pairing D22-01 (`n_prior_orders`, `n_prior_labelled_30d`, `n_prior_fraud_30d` using `ASSUMED_LABEL_DELAY_DAYS = 30`) with D22-03 (`country_code` + training-only 14-day exponential recency decay) for `#22` review and `#27` rehearsal, while keeping `fraud-candidate` `v5` untouched as `champion` and `config/final_test.toml` locked at `v5` until both engineers confirm the champion, scoring mode, and freeze commit.
 - Reason: validation ablation (frozen `#6` windows, K = 250/day, seed 0) raised fraud caught from `3,403` (`64.8%` P@250, AP `0.4899`) to `3,625` (`69.0%` P@250, AP `0.5367`, `5,933` at 2K) with ~15s training+history build and ~1 MB model size, while preserving strict 30-day label delay and zero test-window leakage.
-- Wiring: `training.score_labelled_rows`, `retrain.py` (`ModelSpec.history=True`, `team_evaluation_inputs`, champion scoring with `history_rows`), `review_queue.py` (prior analysis-window customer history lookup inside `write_queue`), and `final_test.py` (strictly delayed prior-history computation in `_features`) support both existing and combined champions.
-- Live registry & rerun verification: pending live MLflow logging and promotion on 29 Nov 2026.
+- Wiring: `training.score_labelled_rows`, `retrain.py` (`ModelSpec.history=True`, `team_evaluation_inputs`, champion scoring with `history_rows`), `review_queue.py` (prior analysis-window customer history lookup inside `write_queue`), and `final_test.py` (strictly delayed prior-history computation in `_features`) produce identical history counts on the same sample orders.
+- Live review & rerun verification: pending live MLflow logging and read-only `champion-pick` check on 29 Nov 2026.
 
 ## D18-01 — Baseline rule, account age, loyalty and the threshold selection procedure
 

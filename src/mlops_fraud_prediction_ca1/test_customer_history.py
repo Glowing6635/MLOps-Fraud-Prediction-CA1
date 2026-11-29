@@ -2,13 +2,18 @@
 
 import unittest
 
+import numpy as np
 import pandas as pd
 
+from mlops_fraud_prediction_ca1 import final_test, review_queue, training
 from mlops_fraud_prediction_ca1.customer_history import (
     HISTORY_COLUMNS,
     customer_history_features,
 )
-from mlops_fraud_prediction_ca1.leakage import historical_order_mask
+from mlops_fraud_prediction_ca1.leakage import (
+    ORDER_FEATURE_COLUMNS,
+    historical_order_mask,
+)
 
 
 def _rows(*rows):
@@ -113,6 +118,78 @@ class CustomerHistoryTests(unittest.TestCase):
             customer_history_features(good, good, label_delay_days=-1)
         with self.assertRaises(ValueError):
             customer_history_features(good, good.drop(columns="is_fraud"))
+
+    def test_three_scoring_paths_produce_identical_delayed_history_counts(self):
+        # Prior history spanning >30d matured (Jan 1), within 30d delay (Mar 15),
+        # same day (Apr 1), and future (Apr 18) across customers a and b.
+        full_history = pd.DataFrame(
+            [
+                ("2023-01-01", "MY", "h1", "a", "delivery", "card", 10.0, 1, 1),
+                ("2023-01-01", "MY", "h2", "a", "delivery", "card", 12.0, 1, 0),
+                ("2023-03-15", "MY", "h3", "a", "delivery", "card", 15.0, 1, 1),
+                ("2023-03-27", "MY", "o1", "a", "delivery", "card", 20.0, 1, 0),
+                ("2023-04-01", "MY", "o2", "a", "delivery", "card", 25.0, 1, 1),
+                ("2023-04-01", "MY", "o3", "a", "delivery", "card", 30.0, 1, 0),
+                ("2023-04-05", "MY", "o4", "b", "delivery", "card", 35.0, 1, 0),
+                ("2023-04-18", "MY", "f1", "a", "delivery", "card", 99.0, 1, 1),
+            ],
+            columns=[
+                "order_date",
+                "country_code",
+                "order_id",
+                "customer_id",
+                "collect_type",
+                "payment_method",
+                "order_value",
+                "num_items_ordered",
+                "is_fraud",
+            ],
+        )
+        prior_only = full_history.iloc[:3].copy()
+        sample_orders = full_history.iloc[3:7].copy().reset_index(drop=True)
+        model_cols = [*ORDER_FEATURE_COLUMNS, *HISTORY_COLUMNS, "country_code"]
+
+        captured = []
+
+        class _SpyModel:
+            feature_names_in_ = np.array(model_cols, dtype=object)
+
+            def predict_proba(self, features):
+                captured.append(features.copy())
+                return np.column_stack(
+                    [np.full(len(features), 0.9), np.full(len(features), 0.1)]
+                )
+
+        # 1. Retraining / validation scorer path
+        training.score_labelled_rows(
+            _SpyModel(), sample_orders, k=2, history_rows=prior_only
+        )
+        # 2. Final test path
+        final_x = final_test._features(
+            sample_orders, model_cols, history_rows=full_history
+        )
+        # 3. Review queue path
+        queue_hist = review_queue.customer_history_features(sample_orders, full_history)
+        queue_in = sample_orders.copy()
+        for col in HISTORY_COLUMNS:
+            queue_in[col] = queue_hist[col]
+        queue_x = review_queue.order_features(queue_in, model_cols)
+
+        retrain_x = captured[0].reset_index(drop=True)
+        final_x = final_x.reset_index(drop=True)
+        queue_x = queue_x.reset_index(drop=True)
+
+        pd.testing.assert_frame_equal(retrain_x, final_x)
+        pd.testing.assert_frame_equal(retrain_x, queue_x)
+        # Expected for (o1 Mar 27, o2 Apr 1, o3 Apr 1, o4 Apr 5 b):
+        # - Mar 27 (a): 3 prior (h1,h2,h3), all >30d? Jan 1 is 85d (>30d -> 2,1 fraud); Mar 15 is 12d (excluded)
+        # - Apr 1 (a): 4 prior (h1,h2,h3,o1); only Jan 1 is >30d (Mar 15 is 17d -> excluded); same-day o2/o3 excluded
+        # - Apr 5 (b): 0 prior
+        self.assertEqual(retrain_x["n_prior_orders"].tolist(), [3.0, 4.0, 4.0, 0.0])
+        self.assertEqual(
+            retrain_x["n_prior_labelled_30d"].tolist(), [2.0, 2.0, 2.0, 0.0]
+        )
+        self.assertEqual(retrain_x["n_prior_fraud_30d"].tolist(), [1.0, 1.0, 1.0, 0.0])
 
 
 if __name__ == "__main__":

@@ -525,6 +525,7 @@ def score_labelled_rows(
         features = _with_country(keys, features)
     if model_cols:
         features = features[model_cols]
+    features = _model_inputs(features)
     return evaluate_top_k(keys, estimator.predict_proba(features)[:, 1], k)
 
 
