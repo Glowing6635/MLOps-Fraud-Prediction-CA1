@@ -1,19 +1,47 @@
 #!/usr/bin/env bash
 # Deploy the MLflow server to Elastic Beanstalk (issue #26).
-# Usage: ./deploy.sh <prefix>      e.g. ./deploy.sh sp-buy-mlflow
+# Usage: ./deploy.sh <cname-prefix> [--create-only]
 # Needs the EB CLI and sandbox credentials already configured (see DEPLOY.md).
 # Creates no IAM resource: it uses the sandbox's own LabRole and LabInstanceProfile.
 set -euo pipefail
 
-prefix="${1:?usage: ./deploy.sh <cname-prefix>}"
+prefix="${1:?usage: ./deploy.sh <cname-prefix> [--create-only]}"
+create_only=false
+if (( $# == 2 )) && [[ $2 == --create-only ]]; then
+  create_only=true
+elif (( $# > 1 )); then
+  echo "Usage: ./deploy.sh <cname-prefix> [--create-only]" >&2
+  exit 1
+fi
 region="${AWS_DEFAULT_REGION:-us-east-1}"
-env_name="${EB_ENV_NAME:-mlflow}"
+env_name="${EB_ENV_NAME:?Set EB_ENV_NAME explicitly.}"
+ssm_prefix="${SSM_PREFIX:?Set SSM_PREFIX explicitly.}"
+db_client_sg="${DB_CLIENT_SG:-}"
+
+team_target=false
+if [[ ${env_name,,} == mlflow || ${prefix,,} == sp-buy-mlflow || ${ssm_prefix,,} == /mlflow/ ]]; then
+  team_target=true
+  if [[ ${MLFLOW_TEAM_REDEPLOY:-} != 1 || $env_name != mlflow ||
+        $prefix != sp-buy-mlflow || $ssm_prefix != /mlflow/ ]] || "$create_only"; then
+    echo "Team redeploy requires MLFLOW_TEAM_REDEPLOY=1, EB_ENV_NAME=mlflow, SSM_PREFIX=/mlflow/ and CNAME sp-buy-mlflow." >&2
+    exit 1
+  fi
+fi
 if ! [[ $prefix =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]]; then
   echo "Use a Beanstalk CNAME prefix with letters, digits and hyphens." >&2
   exit 1
 fi
 if ! [[ $region =~ ^[a-z0-9][a-z0-9-]*$ && $env_name =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]]; then
   echo "Check AWS_DEFAULT_REGION and EB_ENV_NAME for invalid characters." >&2
+  exit 1
+fi
+if ! [[ $ssm_prefix == /mlflow/ || $ssm_prefix =~ ^/mlflow-[a-zA-Z0-9][a-zA-Z0-9-]*/$ ]]; then
+  echo "Set SSM_PREFIX to /mlflow/ or /mlflow-<env>/ using letters, digits and hyphens in <env>." >&2
+  exit 1
+fi
+if [[ $env_name != mlflow || -n $db_client_sg ]] &&
+   [[ ! $db_client_sg =~ ^sg-([0-9a-f]{8}|[0-9a-f]{17})$ ]]; then
+  echo "Set DB_CLIENT_SG to the dedicated EC2 security group ID." >&2
   exit 1
 fi
 host="${prefix}.${region}.elasticbeanstalk.com"
@@ -38,7 +66,7 @@ if ! grep -Fq "\"$account.dkr.ecr.$region.amazonaws.com/mlflow-server:" Dockerru
   exit 1
 fi
 
-parameter_arn="arn:aws:ssm:$region:$account:parameter/mlflow"
+parameter_arn="arn:aws:ssm:$region:$account:parameter$ssm_prefix"
 environment_namespace="aws:elasticbeanstalk:application:environment"
 secrets_namespace="aws:elasticbeanstalk:application:environmentsecrets"
 
@@ -76,10 +104,10 @@ check_redeploy_settings() {
       (OptionName == 'MLFLOW_SERVER_ALLOWED_HOSTS' && Value == '$host') ||
       (OptionName == 'MLFLOW_SERVER_CORS_ALLOWED_ORIGINS' && Value == 'http://$host')
     )) || (Namespace == '$secrets_namespace' && (
-      (OptionName == 'MLFLOW_BACKEND_STORE_URI' && Value == '$parameter_arn/backend-store-uri') ||
-      (OptionName == 'MLFLOW_AUTH_DATABASE_URI' && Value == '$parameter_arn/auth-database-uri') ||
-      (OptionName == 'MLFLOW_AUTH_ADMIN_PASSWORD' && Value == '$parameter_arn/auth-admin-password') ||
-      (OptionName == 'MLFLOW_FLASK_SERVER_SECRET_KEY' && Value == '$parameter_arn/flask-secret-key')
+      (OptionName == 'MLFLOW_BACKEND_STORE_URI' && Value == '${parameter_arn}backend-store-uri') ||
+      (OptionName == 'MLFLOW_AUTH_DATABASE_URI' && Value == '${parameter_arn}auth-database-uri') ||
+      (OptionName == 'MLFLOW_AUTH_ADMIN_PASSWORD' && Value == '${parameter_arn}auth-admin-password') ||
+      (OptionName == 'MLFLOW_FLASK_SERVER_SECRET_KEY' && Value == '${parameter_arn}flask-secret-key')
     ))].OptionName
   } | join('|', [join(' ', names),
     (length(artifact) == \`1\` && type(artifact[0].Value) == 'string' && artifact[0].Value) || '', ''])"
@@ -113,7 +141,7 @@ check_redeploy_settings() {
   fi
 }
 
-[ -f .elasticbeanstalk/config.yml ] || eb init mlflow-server --platform docker --region "$region"
+[ -f .elasticbeanstalk/config.yml ] || eb init mlflow-server --platform docker --region "$region" </dev/null
 
 environments="$(eb list --region "$region")"
 if awk -v name="$env_name" '
@@ -121,6 +149,10 @@ if awk -v name="$env_name" '
   $0 == name { found = 1 }
   END { exit !found }
 ' <<< "$environments"; then
+  if "$create_only"; then
+    echo "Environment ${env_name} already exists. Choose a fresh disposable name." >&2
+    exit 1
+  fi
   status="$(eb status "$env_name" --region "$region")"
   live_host="$(awk '$1 == "CNAME:" { print $2; exit }' <<< "$status")"
   if [[ "$live_host" != "$host" ]]; then
@@ -133,6 +165,10 @@ if awk -v name="$env_name" '
   echo "Environment ${env_name} exists: redeploying."
   eb deploy "$env_name" --region "$region"
 else
+  if "$team_target"; then
+    echo "The team environment must already exist. Creation cancelled." >&2
+    exit 1
+  fi
   if ! valid_artifact_uri "${MLFLOW_ARTIFACTS_DESTINATION:-}"; then
     echo "Set MLFLOW_ARTIFACTS_DESTINATION to s3://<bucket>/artifacts or s3://<bucket>/<prefix>/artifacts." >&2
     exit 1
@@ -155,15 +191,19 @@ OptionSettings:
     MLFLOW_SERVER_ALLOWED_HOSTS: "$host"
     MLFLOW_SERVER_CORS_ALLOWED_ORIGINS: "http://$host"
   $secrets_namespace:
-    MLFLOW_BACKEND_STORE_URI: "$parameter_arn/backend-store-uri"
-    MLFLOW_AUTH_DATABASE_URI: "$parameter_arn/auth-database-uri"
-    MLFLOW_AUTH_ADMIN_PASSWORD: "$parameter_arn/auth-admin-password"
-    MLFLOW_FLASK_SERVER_SECRET_KEY: "$parameter_arn/flask-secret-key"
+    MLFLOW_BACKEND_STORE_URI: "${parameter_arn}backend-store-uri"
+    MLFLOW_AUTH_DATABASE_URI: "${parameter_arn}auth-database-uri"
+    MLFLOW_AUTH_ADMIN_PASSWORD: "${parameter_arn}auth-admin-password"
+    MLFLOW_FLASK_SERVER_SECRET_KEY: "${parameter_arn}flask-secret-key"
+  aws:autoscaling:launchconfiguration:
+    SecurityGroups: "$db_client_sg"
 EOF
 
+  echo "Elastic Beanstalk saved configuration: $template_name"
   eb create "$env_name" --single --instance_type t3.small \
     --service-role LabRole --instance_profile LabInstanceProfile \
-    --cname "$prefix" --region "$region" --cfg "$template_name"
+    --cname "$prefix" --region "$region" --cfg "$template_name" \
+    --tags "P26Attempt=$env_name" --timeout 18
 fi
 
 eb status "$env_name" --region "$region"
