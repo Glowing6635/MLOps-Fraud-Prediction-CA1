@@ -33,7 +33,7 @@ The topics #30 asks the log to cover, and the entries that record them.
 | Database schema | D10-01 |
 | AWS design | D8-01 for the MLflow server, D26-01 for its deployment settings. The RDS instance's settings are in the [runbook](runbook.md), "RDS database" |
 | Feature handling and class weights | D16-01, D16-02, D16-03, D16-04, D17-01 |
-| Champion selection, v2 features, and registry moves | D15-01 to D15-07, D22-01, D22-02, D22-03, D22-04 |
+| Champion selection, v2 features, and registry moves | D15-01 to D15-08, D22-01, D22-02, D22-03, D22-04 |
 | Rule versus model comparison | D18-02, D18-05, D18-06, D18-07, D18-08, D34-01 |
 | Rehearsal environment | D24-01, D24-02 |
 | Per-batch retraining, deployment settings, and stage budget | D25-01, D25-02, D26-01, D27-01, D27-02, D27-03, D27-04, D27-05, D27-06, D27-07 |
@@ -461,6 +461,24 @@ training. Keep existing final-evaluation outputs when the policy changes.
   chosen pair maps to exact registry artifacts, the alias and rollback
   evidence, and when the review early in Sprint 2 took place. The Sprint 3
   assessment under #23 used v7, pinned separately.
+
+## D15-08 — Promote v7 to champion after the final test
+
+- Settled: 2026-11-30 by Glowing, as owner of the release. `fraud-candidate`
+  v7 became `champion` and v5 became `challenger`. v6 keeps its registry entry
+  with no alias.
+- Reason: at the second review v7 caught 3,625 fraud orders at K = 250 with an
+  average precision of 0.5367, against 3,403 and 0.4899 for v5, and the final
+  test (D23-02) then scored v7. The brief asks for the best model to be the
+  champion once newer versions are trained.
+- How: one call to `champion.move_champion` against the team registry, after
+  checking that v5 and v7 were READY. The readback shows `champion` on v7 and
+  `challenger` on v5. v7 records `previous_champion_version` 5 and its change
+  reason. The `RETRAIN_CHAMPION_MODEL_VERSION` and `RETRAIN_CHAMPION_RUN_ID`
+  settings on the demo machine now name v7, and `warm-cache` saved its copy.
+- Rollback: pass 5 to `move_champion`, as in
+  [the rollback procedure](champion.md#move-the-alias-and-roll-back), and set
+  the two settings back to v5.
 
 ## D25-01: Evaluation-mode retraining uses the protected reader and frozen validation
 

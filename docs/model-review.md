@@ -105,6 +105,10 @@ SpiralSky chose the combined candidate on 29 November 2026. It was registered
 as `fraud-candidate` v7 without an alias. The
 [settings freeze for the final test](https://github.com/Glowing6635/MLOps-Fraud-Prediction-CA1/blob/e7fecbbb865181db6fbbd14fd2647eefd4d2b01f/config/final_test.toml)
 pins v7 by number, in `as_trained` mode, and the final test used that version.
+After the final test, on 30 November 2026, v7 was promoted to `champion` with
+v5 as `challenger`, as
+[the decision to promote v7](decision-log.md#d15-08--promote-v7-to-champion-after-the-final-test)
+records.
 The [dated evidence](evidence/15-registry-status-2026-11-29.md#sprint-3-assessment)
 records which run it was.
 
