@@ -4,8 +4,11 @@ Written for [#35][35] on 29 November 2026, UTC.
 
 SpiralSky selected the combined histogram gradient boosting candidate,
 `fraud-candidate` v7, for the final evaluation. Glowing6635 ran the team's
-one-time final evaluation. v7 has no registry alias, and `champion` is still on
-v5. The original validation card and the joint model review record how v7 was
+one-time final evaluation on 29 November 2026. During that evaluation, v7 had
+no registry alias and v5 was `champion`. After the test, on 30 November 2026,
+v7 became `champion` and v5 became `challenger`, as recorded in
+[D15-08](decision-log.md#d15-08--promote-v7-to-champion-after-the-final-test).
+The original validation card and the joint model review record how v7 was
 selected. See [PR #166][166], [the combined candidate decision][combined] and
 [#23][23].
 
