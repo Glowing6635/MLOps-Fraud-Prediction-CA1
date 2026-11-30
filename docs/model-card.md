@@ -47,7 +47,8 @@ validation cohort, it caught 3,625 at K and 5,933 at 2K, with average precision
 0.5367. The country-plus-recency candidate caught 3,403 and 5,550, with average
 precision 0.4899. The team recorded a reproducibility check from the same
 commit. v7 had no alias when it was registered. The registry review recorded
-`champion` on v5 and `challenger` on v6. See [the combined candidate
+`champion` on v5 and `challenger` on v6. After the final test, on 30 November
+2026, v7 became `champion` and v5 `challenger`. See [the combined candidate
 decision][combined] and [the second model review][review].
 
 The earlier validation comparison for #18 used v1. At 132 matched flags, v1
